@@ -1,6 +1,6 @@
 # 0055. Run dbt on DuckDB against Iceberg, with a materialization of our own
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-11-28
 
 ## Context

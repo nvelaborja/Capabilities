@@ -60,4 +60,4 @@ Each file records one significant design decision: the context, what we decided,
 | [0052](0052-give-profiles-a-cliopatria-place-and-years-and-find-their-sources-on-the-map.md) | Give profiles a Cliopatria place and years, and find their sources on the map | Accepted |
 | [0053](0053-compare-the-graph-with-seshats-codings-of-polities-in-the-build-only.md) | Compare the graph with Seshat's codings of polities, in the build only | Accepted |
 | [0054](0054-run-a-local-lakehouse-on-seaweedfs-polaris-and-postgres-in-docker-compose.md) | Run a local lakehouse on SeaweedFS, Polaris and Postgres in Docker Compose | Accepted |
-| [0055](0055-run-dbt-on-duckdb-against-iceberg-with-a-materialization-of-our-own.md) | Run dbt on DuckDB against Iceberg, with a materialization of our own | Proposed |
+| [0055](0055-run-dbt-on-duckdb-against-iceberg-with-a-materialization-of-our-own.md) | Run dbt on DuckDB against Iceberg, with a materialization of our own | Accepted |
