@@ -101,6 +101,10 @@ model {
         technology 'Python, Dagster job agent_recheck (capabilities_pipeline.agents.recheck)'
         description 'Started by hand by an admin, never by the app: checks merged agent facts again, chosen by run, prompt version or model. Code\'s checks always; the reviewer agent only if asked. Changes no data; reports what fails as issues if asked (ADR 0050).'
       }
+      publisher = component 'Lakehouse publisher' {
+        technology 'Python, PyIceberg, requests (capabilities_pipeline.lakehouse)'
+        description 'Sets the lakehouse up (bucket, catalog, namespaces, principals and roles), copies the raw tables into Iceberg after each build, a snapshot per changed table, and records the snapshot ids in the manifest. Checks that DuckDB and Spark read the same tables (ADR 0054).'
+      }
       dbt = component 'dbt project' {
         technology 'dbt Core with the DuckDB adapter'
         description 'pipeline/dbt: sources, staging views and marts, with data tests. Marts are written as Parquet; geometries use the DuckDB spatial extension.'
@@ -259,6 +263,32 @@ model {
       }
     }
 
+    lakehouse = container 'Lakehouse' {
+      technology 'Docker Compose (deploy/compose), started with lakehouse.sh'
+      description 'Optional and local: the raw tables as Apache Iceberg tables, in an Apache Polaris catalog on SeaweedFS, readable by any engine. The build and the app never need it (ADR 0054).'
+
+      polaris = component 'Apache Polaris' {
+        technology 'Iceberg REST catalog, apache/polaris 1.9.0'
+        description 'The catalog every engine goes through: namespaces raw, staging and marts; principals pipeline (writes) and reader (reads), each with a principal role and a catalog role. Writes table metadata itself; vends no credentials (SeaweedFS has no STS).'
+      }
+      catalogDb = store 'Catalog database' {
+        technology 'Postgres 17 (polaris_schema)'
+        description 'Polaris\'s entities: realms, catalogs, namespaces, tables\' current metadata, principals, roles and grants.'
+      }
+      objectStore = store 'Object storage' {
+        technology 'SeaweedFS 4.55 (S3 API, bucket lakehouse)'
+        description 'The tables\' Parquet data files and Iceberg metadata. Three S3 keys: Polaris and the pipeline write, the reader only reads.'
+      }
+      rawIceberg = table 'raw.* (Iceberg)' {
+        technology 'Apache Iceberg tables'
+        description 'Every raw table of the build, one snapshot per build that changed it, tagged with the inputs fingerprint. Older snapshots can be read again (time travel).'
+      }
+      spark = component 'Spark Connect' {
+        technology 'Apache Spark 4.1 with Iceberg 1.12 (profile spark)'
+        description 'A second engine, started on demand: the Python client (pyspark-client) talks to it over gRPC, so no JVM is needed outside the container. Reads and writes the same tables through Polaris.'
+      }
+    }
+
     core = container 'Core library' {
       technology 'Python package `capabilities`'
       description 'packages/core: the in-memory graph, reasoner, validator and the `capabilities` CLI.'
@@ -281,7 +311,7 @@ model {
       }
       cli = component 'CLI' {
         technology 'argparse (`capabilities`)'
-        description 'validate, build, backup, queue, need, explore, check, credits, withdraw, serve.'
+        description 'validate, build, backup, queue, backtest, lakehouse, need, explore, check, credits, withdraw, serve.'
       }
       history = component 'Comparison with history' {
         technology 'capabilities.history'
@@ -316,6 +346,22 @@ model {
   contributor -> capabilities.core.cli 'validates, builds and asks questions'
   contributor -> capabilities.pipeline.dagster 'runs builds and reads lineage in the Dagster UI'
   github -> capabilities 'runs CI on every pull request'
+
+  // The lakehouse (ADR 0054)
+  contributor -> capabilities.lakehouse 'starts it with deploy/compose/lakehouse.sh'
+  capabilities.core.cli -> capabilities.pipeline.publisher 'lakehouse setup, publish, status and check'
+  capabilities.pipeline.dagster -> capabilities.pipeline.publisher 'lakehouse/raw, after the manifest'
+  capabilities.pipeline.publisher -> capabilities.warehouse 'reads the raw tables'
+  capabilities.pipeline.publisher -> capabilities.lakehouse.polaris 'sets up; commits snapshots, as pipeline'
+  capabilities.pipeline.publisher -> capabilities.lakehouse.objectStore 'writes data files'
+  capabilities.pipeline.publisher -> capabilities.artifact.manifest 'records the snapshot ids'
+  capabilities.pipeline.publisher -> capabilities.lakehouse.spark 'counts and writes, to check (Spark Connect)'
+  capabilities.lakehouse.polaris -> capabilities.lakehouse.catalogDb 'keeps entities and grants'
+  capabilities.lakehouse.polaris -> capabilities.lakehouse.objectStore 'writes table metadata'
+  capabilities.lakehouse.polaris -> capabilities.lakehouse.rawIceberg 'catalogs'
+  capabilities.lakehouse.spark -> capabilities.lakehouse.polaris 'loads tables (REST, OAuth2)'
+  capabilities.lakehouse.spark -> capabilities.lakehouse.objectStore 'reads and writes files'
+  capabilities.warehouse -[lineage]-> capabilities.lakehouse.rawIceberg 'raw tables, as Iceberg snapshots'
 
   // Serving
   capabilities.web -> capabilities.api 'calls /api (JSON over HTTP)'

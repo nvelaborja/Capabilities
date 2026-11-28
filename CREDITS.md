@@ -81,7 +81,7 @@ The references behind routes, materials and numbers. A status of *unverified* me
 
 ## Software
 
-Direct dependencies. Each brings its own dependencies, all under permissive licenses (MIT, BSD, Apache-2.0, ISC, MPL-2.0, PSF, BlueOak) as of 2026-11-22, with one exception: dbt pulls in `text-unidecode`, which is dual-licensed under the Artistic License or GPL-2.0-or-later, and which we use under the Artistic License. It is installed for local builds only and never shipped with the project. DuckDB's spatial extension (MIT) statically links GEOS (LGPL-2.1), PROJ (MIT) and GDAL (MIT-style); DuckDB downloads it on each machine that builds the graph, and the project never redistributes it.
+Direct dependencies. Each brings its own dependencies, all under permissive licenses (MIT, BSD, Apache-2.0, ISC, MPL-2.0, PSF, BlueOak) as of 2026-11-22, with one exception: dbt pulls in `text-unidecode`, which is dual-licensed under the Artistic License or GPL-2.0-or-later, and which we use under the Artistic License. It is installed for local builds only and never shipped with the project. DuckDB's spatial extension (MIT) statically links GEOS (LGPL-2.1), PROJ (MIT) and GDAL (MIT-style); DuckDB downloads it on each machine that builds the graph, and the project never redistributes it. The same holds for the packages the lakehouse added on 2026-11-28 (ADR 0054), all MIT, BSD, Apache-2.0, 0BSD, Zlib or CC0, and for its container images, which Docker pulls on each machine that runs the lakehouse.
 
 | Software | Used for | License |
 |---|---|---|
@@ -102,6 +102,15 @@ Direct dependencies. Each brings its own dependencies, all under permissive lice
 | [pypdf](https://github.com/py-pdf/pypdf) | Reading the text of a PDF an agent cites, to find its quote (ADR 0048) | BSD-3-Clause |
 | [python-dotenv](https://github.com/theskumar/python-dotenv) | Reading the pipeline's keys from `pipeline/.env`, kept out of git | BSD-3-Clause |
 | [truststore](https://github.com/sethmlarson/truststore) | Checking a cited site's certificate against the operating system's trusted roots (ADR 0048) | MIT |
+| [PyIceberg](https://py.iceberg.apache.org/) and [PyArrow](https://arrow.apache.org/docs/python/) | Writing the raw tables to Iceberg and reading them back; S3 access (ADR 0054) | Apache-2.0 |
+| [Requests](https://requests.readthedocs.io/) | Polaris's management API, setting the lakehouse up (ADR 0054) | Apache-2.0 |
+| [pyspark-client](https://pypi.org/project/pyspark-client/) | Talking to Spark Connect, for the lakehouse's second engine (ADR 0054) | Apache-2.0 |
+| DuckDB's [Iceberg](https://github.com/duckdb/duckdb-iceberg) and [httpfs](https://github.com/duckdb/duckdb-httpfs) extensions | Reading the lakehouse's tables through Polaris, from S3 (ADR 0054) | MIT |
+| [Apache Polaris](https://polaris.apache.org/) (`apache/polaris`, `apache/polaris-admin-tool` 1.9.0) | The lakehouse's Iceberg catalog (ADR 0054) | Apache-2.0 |
+| [SeaweedFS](https://github.com/seaweedfs/seaweedfs) (`chrislusf/seaweedfs` 4.55) | The lakehouse's S3 storage (ADR 0054) | Apache-2.0 |
+| [PostgreSQL](https://www.postgresql.org/) (`postgres` 17.10) | Polaris's entities (ADR 0054) | PostgreSQL License |
+| [Apache Spark](https://spark.apache.org/) (`apache/spark` 4.1.4) and [Apache Iceberg](https://iceberg.apache.org/)'s Spark runtime and AWS bundle (1.12.0) | The lakehouse's second engine, through Spark Connect (ADR 0054) | Apache-2.0 |
+| [Docker Compose](https://github.com/docker/compose) and [gum](https://github.com/charmbracelet/gum) | Running the lakehouse locally, and its script (ADR 0054) | Apache-2.0, MIT |
 | [pytest](https://pytest.org/), [uv](https://docs.astral.sh/uv/) | Testing and packaging | MIT, MIT or Apache-2.0 |
 
 ## Map tiles

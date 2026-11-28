@@ -64,7 +64,8 @@ def dagster_build(repo_root, tmp_path, monkeypatch):
     from capabilities_pipeline.assets import definitions
 
     build_dir = tmp_path / "build"
-    return definitions(repo_root, build_dir), build_dir
+    # Without the lakehouse, whether or not this machine has one set up (ADR 0054).
+    return definitions(repo_root, build_dir, lakehouse=False), build_dir
 
 
 def asset_graph(defs):

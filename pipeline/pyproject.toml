@@ -12,8 +12,11 @@ dependencies = [
     "dagster-webserver>=1.13",
     "dbt-core>=1.10",
     "dbt-duckdb>=1.9",
+    "pyiceberg[pyarrow,sql-sqlite]>=0.12",
     "pypdf>=7.1",
+    "pyspark-client>=4.1.4,<4.2",
     "python-dotenv>=1.2",
+    "requests>=2.32",
     "truststore>=0.10",
 ]
 
