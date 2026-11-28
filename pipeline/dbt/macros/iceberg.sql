@@ -3,10 +3,15 @@
   attached to DuckDB as `lake`. The local target (the default) never uses these.
 #}
 
-{# On the lakehouse, each layer is its own namespace, named as written (staging, marts), not prefixed with the target's
-   schema (dbt-duckdb #754). Locally, everything stays where it always was: the warehouse's main schema. #}
+{# On the lakehouse, each layer is its own namespace, named after the model's folder (staging, marts). It isn't set as a
+   custom schema in dbt_project.yml: dbt-duckdb would prefix it with the target's (#754), and dagster-dbt would put it
+   in every asset's key, locally too. Locally, everything stays where it always was: the warehouse's main schema. #}
 {% macro generate_schema_name(custom_schema_name, node) -%}
-    {{ custom_schema_name | trim if custom_schema_name and target.name == 'lakehouse' else target.schema }}
+    {%- if target.name == 'lakehouse' and node.resource_type == 'model' -%}
+        {{ node.fqn[1] }}
+    {%- else -%}
+        {{ custom_schema_name | trim if custom_schema_name else target.schema }}
+    {%- endif -%}
 {%- endmacro %}
 
 {#

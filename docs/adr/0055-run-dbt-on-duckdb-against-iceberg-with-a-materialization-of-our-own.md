@@ -50,7 +50,7 @@ The models are written in DuckDB's SQL. They use list lambdas, `qualify`, `selec
 - **A DuckDB view of the model's name gives the types back** (`::json`, `::geometry`). So `ref()` gives the next model exactly what the local build's views give it, and dbt's tests run on the same types.
 - **The table is dropped and created again each build**, each step in its own commit. Before dbt runs, the build purges staging and marts through the catalog, since DuckDB's drop leaves files behind. A model's history is its inputs' history: the raw tables keep their snapshots, and the manifest names them ([0054](0054-run-a-local-lakehouse-on-seaweedfs-polaris-and-postgres-in-docker-compose.md)).
 - **Each mart is also written to `graph/<mart>.parquet`** (`artifact: true`), as the local target's external materialization writes it: geometries as geometries, JSON as JSON, and an empty table as one row of nulls.
-- **Custom schema names are kept as written** (`staging`, `marts`), and only on the lakehouse target.
+- **Each layer is its own namespace on the lakehouse**, named after the model's folder (`staging`, `marts`) by `generate_schema_name`, not set as a custom schema: dbt-duckdb would prefix it (`main_staging`), and dagster-dbt would put it in every asset's key, locally too.
 
 **How to build on the lakehouse:**
 
@@ -69,7 +69,7 @@ The models are written in DuckDB's SQL. They use list lambdas, `qualify`, `selec
 - On 2026-11-28 the whole project (190 models and tests) built on the lakehouse in about 35 s, against 23 s locally, using 560 MB of memory. As a Dagster run it took 82 s. All nine marts, read back from `graph/`, had the same column types and the same rows as the local build's. So did the build through Dagster.
 - `capabilities lakehouse check --spark` read all 45 tables (18 raw, 18 staging, 9 marts) with the same row counts in the catalog, DuckDB and Spark. Spark reads the geometries with `st_geomfromwkb`, and Trino with `ST_GeomFromBinary`.
 - Staging and marts in the lakehouse have one snapshot each: a build replaces them. To see what a past build made, rebuild it from the raw snapshots its manifest names. That is reproducible, since the models are deterministic, now more so.
-- The two builds before the purge left orphaned files in this machine's bucket. Removing orphan files is slice 5c, as is expiring the raw tables' snapshots.
+- From an empty stack, `lakehouse.sh up` and `build --lakehouse` took 60 s. Between builds, the bucket keeps one copy of each model: staging in 63 files (10 MB), marts in 36 (4 MB). The raw tables add a snapshot when they change, and `raw.loads` changes every build. Expiring old snapshots and removing orphaned files is slice 5c.
 - Reading geometries outside DuckDB needs a WKB function. When Spark and PyIceberg read DuckDB's format 3 geometry, a later ADR can move the tables to format 3 and drop the casts.
 - dbt's views in DuckDB live in `build/lakehouse.duckdb`. They point at the catalog, so that file means nothing without the lakehouse.
 - The local target is unchanged: CI, the tests and `capabilities build` still need no Docker. Tests can't reach a catalog, so they check the lakehouse target's wiring, the purge (on PyIceberg's SQL catalog), and its failure without a lakehouse. The materialization itself is checked by building on the lakehouse and comparing the artifact.

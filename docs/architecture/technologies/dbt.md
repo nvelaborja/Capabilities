@@ -107,7 +107,7 @@ uv run dbt docs generate --project-dir pipeline/dbt --profiles-dir pipeline/dbt 
 - An `external` model with no rows is written as **one row of nulls**, so the file keeps its column types; dbt-duckdb's own view filters it out. Anything else that reads the file must skip it too (we count `id`, not rows).
 - Lambdas in DuckDB 2.0 SQL are written `lambda x: trim(x)`; the old `x -> trim(x)` is an error.
 - **On the lakehouse, a model can't rely on row order.** Iceberg tables are read in a different order from the warehouse's views; an aggregate whose result depends on order (`st_union_agg`, `arg_max` with ties) needs an explicit one. Two did, in `profile_areas`.
-- **Custom schemas** are prefixed with the target's schema by default (`main_staging`); `generate_schema_name` keeps them as written, and only on the lakehouse target.
+- **Custom schemas** are prefixed with the target's schema by default (`main_staging`), and dagster-dbt puts a model's custom schema in its asset key. So the lakehouse's namespaces aren't custom schemas: `generate_schema_name` names them after the model's folder, on the lakehouse target only.
 
 ## Further reading
 
