@@ -27,6 +27,11 @@ One page per technology the project uses. Each page teaches the technology, enou
 | FastAPI | The API server | [fastapi.md](fastapi.md) |
 | React, Vite and Cytoscape.js | The web app and the graph drawing | [react-vite-and-cytoscape.md](react-vite-and-cytoscape.md) |
 | MapLibre GL JS and OpenFreeMap | The map of where things are found, over OpenStreetMap tiles | [maplibre.md](maplibre.md) |
+| Apache Iceberg | The table format of the lakehouse: the raw tables as snapshots, time travel, schema evolution | [apache-iceberg.md](apache-iceberg.md) |
+| Apache Polaris | The lakehouse's Iceberg REST catalog, with principals and roles | [apache-polaris.md](apache-polaris.md) |
+| SeaweedFS | S3-compatible storage for the lakehouse, locally | [seaweedfs.md](seaweedfs.md) |
+| Apache Spark and Spark Connect | The lakehouse's second engine, reading and writing the same tables | [apache-spark.md](apache-spark.md) |
+| Docker and Docker Compose | Running the lakehouse's services locally | [docker-compose.md](docker-compose.md) |
 | LikeC4 | Architecture diagrams as code | [likec4.md](likec4.md) |
 | GitHub Actions | Continuous integration | [github-actions.md](github-actions.md) |
 
@@ -36,10 +41,7 @@ These get a page in the pull request that introduces them ([ADR 0039](../../adr/
 
 | Technology | Milestone | Role |
 |---|---|---|
-| Apache Iceberg | M5 | Table format on object storage: snapshots, time travel, schema evolution |
-| Apache Polaris | M5 | The Iceberg REST catalog shared by every engine |
-| SeaweedFS | M5 | S3-compatible object storage, locally |
-| Apache Spark, Trino | M5 | More engines reading the same Iceberg tables |
+| Trino | M5 | A third engine on the same Iceberg tables, tried for dbt in 5b |
 | Kubernetes and Helm | M6 | Running the platform on a local cluster |
 | Apache Kafka (Strimzi) | M7 | Usage events from the web app |
 | Databricks | M9 (optional) | Running the same dbt project in a managed platform |
