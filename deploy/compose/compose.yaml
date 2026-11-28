@@ -1,0 +1,185 @@
+# The local lakehouse (ADR 0054): SeaweedFS for S3 storage, Postgres for Polaris's records, and Apache Polaris as the
+# Iceberg REST catalog. Start it with deploy/compose/lakehouse.sh, which writes .env with fresh keys first.
+#
+# Every port is bound to 127.0.0.1: the keys are for this machine only. Memory limits keep the core services small
+# enough to run beside an engine on an 8 GB laptop; Spark and Trino are profiles, started one at a time.
+
+name: capabilities-lakehouse
+
+x-polaris-db: &polaris-db
+  POLARIS_PERSISTENCE_TYPE: relational-jdbc
+  POLARIS_PERSISTENCE_RELATIONAL_JDBC_DATABASE_TYPE: postgresql
+  QUARKUS_DATASOURCE_JDBC_URL: jdbc:postgresql://postgres:5432/polaris
+  QUARKUS_DATASOURCE_USERNAME: polaris
+  QUARKUS_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:?run lakehouse.sh up, which writes .env}
+
+services:
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.55
+    # `weed mini` runs the master, volume, filer and S3 gateway in one process. Its own Iceberg catalog and WebDAV
+    # are off: Polaris is the catalog (ADR 0033).
+    command:
+      - mini
+      - -dir=/data
+      - -ip=seaweedfs
+      - -s3.config=/etc/seaweedfs/s3.json
+      - -s3.port.iceberg=0
+      - -webdav=false
+    configs:
+      - source: s3-identities
+        target: /etc/seaweedfs/s3.json
+    ports:
+      - "127.0.0.1:8333:8333"
+    volumes:
+      - seaweedfs-data:/data
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8333/healthz >/dev/null || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  postgres:
+    image: postgres:17.10-alpine
+    environment:
+      POSTGRES_DB: polaris
+      POSTGRES_USER: polaris
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run lakehouse.sh up, which writes .env}
+    configs:
+      # Polaris's tables live in polaris_schema, which it doesn't create. Runs on the first start only.
+      - source: postgres-init
+        target: /docker-entrypoint-initdb.d/polaris-schema.sql
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U polaris -d polaris"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  # Creates Polaris's tables and the realm's root principal, once. Run again, it finds the realm and stops.
+  polaris-bootstrap:
+    image: apache/polaris-admin-tool:1.9.0
+    environment:
+      <<: *polaris-db
+      POLARIS_ROOT_SECRET: ${POLARIS_ROOT_SECRET:?run lakehouse.sh up, which writes .env}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        # java directly, not the image's run-java.sh, which logs the command line and so the secret.
+        out=$$(java -jar /deployments/polaris-admin-tool.jar bootstrap \
+          --realm=capabilities --credential=capabilities,root,$$POLARIS_ROOT_SECRET 2>&1)
+        rc=$$?
+        echo "$$out" | grep -v "$$POLARIS_ROOT_SECRET"
+        if [ $$rc -eq 0 ]; then exit 0; fi
+        if echo "$$out" | grep -qi "already"; then echo "The realm is already bootstrapped."; exit 0; fi
+        exit $$rc
+    mem_limit: 384m
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  polaris:
+    image: apache/polaris:1.9.0
+    environment:
+      <<: *polaris-db
+      polaris.realm-context.realms: capabilities
+      polaris.features."SUPPORTED_CATALOG_STORAGE_TYPES": '["S3"]'
+      # SeaweedFS has no STS, so Polaris can't hand clients scoped credentials: it reads and writes metadata with
+      # its own S3 key, and each client brings its own (ADR 0054).
+      AWS_ACCESS_KEY_ID: polaris
+      AWS_SECRET_ACCESS_KEY: ${S3_POLARIS_SECRET:?run lakehouse.sh up, which writes .env}
+      AWS_REGION: us-east-1
+      JAVA_MAX_MEM_RATIO: "60"
+    ports:
+      - "127.0.0.1:8181:8181"
+      - "127.0.0.1:8182:8182"
+    mem_limit: 768m
+    depends_on:
+      seaweedfs:
+        condition: service_healthy
+      polaris-bootstrap:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8182/q/health >/dev/null || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+
+  # Spark Connect: a Spark server the Python client (pyspark-client) talks to over gRPC, so this machine needs no JVM.
+  # Only with --profile spark (lakehouse.sh spark): on 8 GB, one engine at a time. It writes as the pipeline.
+  spark:
+    image: apache/spark:4.1.4
+    profiles: [spark]
+    # The catalog's settings are in spark-defaults.conf, not on the command line: Spark logs its command line, and
+    # the catalog's credential is a secret.
+    command:
+      - /opt/spark/sbin/start-connect-server.sh
+      - --packages
+      - org.apache.iceberg:iceberg-spark-runtime-4.1_2.13:1.12.0,org.apache.iceberg:iceberg-aws-bundle:1.12.0
+    configs:
+      - source: spark-defaults
+        target: /opt/spark/conf/spark-defaults.conf
+    environment:
+      SPARK_NO_DAEMONIZE: "true"
+      AWS_ACCESS_KEY_ID: pipeline
+      AWS_SECRET_ACCESS_KEY: ${S3_PIPELINE_SECRET:?run lakehouse.sh up, which writes .env}
+      AWS_REGION: us-east-1
+    ports:
+      - "127.0.0.1:15002:15002"
+      - "127.0.0.1:4040:4040"
+    volumes:
+      # Iceberg's jars, downloaded from Maven Central once. The image owns work-dir, so the volume does too.
+      - spark-work:/opt/spark/work-dir
+    mem_limit: 1536m
+    depends_on:
+      polaris:
+        condition: service_healthy
+    healthcheck:
+      # Opens and closes the port without sending anything, which Spark would log as a bad gRPC preface.
+      test: ["CMD-SHELL", "bash -c ': > /dev/tcp/127.0.0.1/15002' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      start_period: 120s
+      retries: 30
+
+# Three S3 identities: Polaris writes metadata, the pipeline writes data, and the reader only reads. Without STS
+# these keys, not Polaris's roles, are what guard the files themselves.
+configs:
+  spark-defaults:
+    content: |
+      spark.jars.ivy                              /opt/spark/work-dir/ivy
+      spark.driver.memory                         1g
+      spark.sql.extensions                        org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions
+      spark.sql.defaultCatalog                    lake
+      spark.sql.catalog.lake                      org.apache.iceberg.spark.SparkCatalog
+      spark.sql.catalog.lake.type                 rest
+      spark.sql.catalog.lake.uri                  http://polaris:8181/api/catalog
+      spark.sql.catalog.lake.warehouse            capabilities
+      spark.sql.catalog.lake.credential           pipeline:${POLARIS_PIPELINE_SECRET}
+      spark.sql.catalog.lake.scope                PRINCIPAL_ROLE:ALL
+      spark.sql.catalog.lake.header.Polaris-Realm capabilities
+      spark.sql.catalog.lake.io-impl              org.apache.iceberg.aws.s3.S3FileIO
+      spark.sql.catalog.lake.s3.endpoint          http://seaweedfs:8333
+      spark.sql.catalog.lake.s3.path-style-access true
+  postgres-init:
+    content: |
+      CREATE SCHEMA IF NOT EXISTS polaris_schema AUTHORIZATION polaris;
+  s3-identities:
+    content: |
+      {
+        "identities": [
+          {"name": "polaris", "credentials": [{"accessKey": "polaris", "secretKey": "${S3_POLARIS_SECRET}"}],
+           "actions": ["Read", "Write", "List", "Tagging"]},
+          {"name": "pipeline", "credentials": [{"accessKey": "pipeline", "secretKey": "${S3_PIPELINE_SECRET}"}],
+           "actions": ["Admin", "Read", "Write", "List", "Tagging"]},
+          {"name": "reader", "credentials": [{"accessKey": "reader", "secretKey": "${S3_READER_SECRET}"}],
+           "actions": ["Read", "List"]}
+        ]
+      }
+
+volumes:
+  seaweedfs-data:
+  postgres-data:
+  spark-work:

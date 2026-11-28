@@ -30,6 +30,7 @@ from capabilities.built import (
 )
 from capabilities.graph import LoadError, load_documents
 
+from .lakehouse_manifest import manifest_entry, read_snapshots
 from .upstream import load_upstream
 
 DBT_PROJECT = Path(__file__).resolve().parents[2] / "dbt"
@@ -68,6 +69,9 @@ def write_manifest(root: Path, build_dir: Path) -> dict:
         },
         "upstream": loaded_snapshots(build_dir),
     }
+    # The Iceberg snapshots of the raw tables, when the lakehouse was written from these same inputs (ADR 0054).
+    if lakehouse := read_snapshots(build_dir, manifest["fingerprint"]):
+        manifest["lakehouse"] = manifest_entry(lakehouse)
     (graph_dir(build_dir) / MANIFEST_FILE).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     return manifest
 

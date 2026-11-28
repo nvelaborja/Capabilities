@@ -45,6 +45,7 @@ from .agents.curate import Settings
 from .agents.recheck import RecheckSettings, recheck as recheck_facts
 from .agents.run import run_agents
 from .build import DBT_PROJECT, dbt_environment, dbt_target_path, load_inputs, write_manifest
+from .lakehouse_manifest import lakehouse_set_up
 from .upstream import (CLIOPATRIA, MRDS, PLEIADES, PLEIADES_PERIODS, REFERENCES, REPORTS, SESHAT, WIKIDATA,
                        WIKIDATA_ITEMS, Dataset, fetch_or_fall_back)
 
@@ -108,7 +109,8 @@ class RecheckConfig(Config):
     report_failures: bool = False  # open a GitHub issue labelled `report` for each fact that doesn't hold
 
 
-def definitions(root: Path, build_dir: Path) -> Definitions:
+def definitions(root: Path, build_dir: Path, lakehouse: bool | None = None) -> Definitions:
+    """The build's assets and jobs. `lakehouse` adds the lakehouse's assets; by default, when it has been set up here."""
     dbt_environment(build_dir)
     project = DbtProject(DBT_PROJECT, target_path=dbt_target_path(build_dir))
     # Dagster reads the dbt project's shape from its manifest. Parsing takes a few seconds, and doing it on every load
@@ -330,6 +332,27 @@ def definitions(root: Path, build_dir: Path) -> Definitions:
             **{outcome: count for outcome, count in summary["outcomes"].items()},
         })
 
+    @asset(
+        key=AssetKey(["lakehouse", "raw"]),
+        deps=[graph_manifest],
+        group_name="lakehouse",
+        description="The raw tables as Apache Iceberg tables in the local lakehouse (ADR 0054): a snapshot for each "
+        "table that changed, written through Polaris as the pipeline principal, with the snapshot ids added to the "
+        "manifest. After the graph, so a stopped lakehouse never holds it up. Start the lakehouse first: "
+        "deploy/compose/lakehouse.sh up.",
+    )
+    def lakehouse_raw() -> MaterializeResult:
+        from .lakehouse import publish_build
+
+        published = publish_build(root, build_dir)
+        tables = published["tables"]
+        return MaterializeResult(metadata={
+            "fingerprint": published["fingerprint"],
+            "tables": len(tables),
+            "written": sorted(name for name, table in tables.items() if table["written"]),
+            "rows": sum(table["rows"] for table in tables.values()),
+        })
+
     @op(description="Agents work through the top of the curation queue for one task: ore crosswalk rows for ore "
         "candidates, or quoted sources for routes whose references are all unverified. Code and a reviewer agent check "
         "each proposal; what passes becomes a draft pull request (ADR 0035, ADR 0048, ADR 0049). Uses Claude Code on "
@@ -383,7 +406,9 @@ def definitions(root: Path, build_dir: Path) -> Definitions:
     return Definitions(
         assets=[mrds_snapshot, wikidata_snapshot, wikidata_items_snapshot, pleiades_snapshot, pleiades_periods_snapshot,
                 cliopatria_snapshot, seshat_snapshot, reference_candidates_snapshot, github_reports_snapshot, raw_tables,
-                graph_models, graph_manifest, backtest],
+                graph_models, graph_manifest, backtest]
+        # Only once the lakehouse has been set up on this machine, so `dg launch --assets '*'` works without it.
+        + ([lakehouse_raw] if (lakehouse_set_up(root) if lakehouse is None else lakehouse) else []),
         jobs=[agent_curation, agent_recheck],
         resources={"dbt": DbtCliResource(project_dir=project), "downloads": UpstreamDownloads()},
     )

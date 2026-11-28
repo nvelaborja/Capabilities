@@ -112,6 +112,18 @@ def build_parser() -> argparse.ArgumentParser:
         sub.add_argument("--report", default="", help="The GitHub issue that reported it (its number), if one did.")
         sub.set_defaults(handler=cmd_withdraw)
 
+    cmd = commands.add_parser(
+        "lakehouse", help="The local lakehouse on Iceberg and Polaris (ADR 0054); start it with "
+        "deploy/compose/lakehouse.sh up.")
+    actions = cmd.add_subparsers(dest="action", required=True)
+    actions.add_parser("setup", help="Create the bucket, catalog, namespaces, principals and roles, where missing.")
+    actions.add_parser("status", help="The lakehouse's tables: rows, snapshots, and when each was last written.")
+    actions.add_parser("publish", help="Write the last build's raw tables to the lakehouse, a snapshot per changed table.")
+    check = actions.add_parser("check", help="Count each table with DuckDB (as the read-only principal), and with Spark.")
+    check.add_argument("--spark", action="store_true", help="Also through Spark Connect (deploy/compose/lakehouse.sh "
+                       "spark): Spark counts each table, then writes one that DuckDB reads.")
+    cmd.set_defaults(handler=cmd_lakehouse)
+
     cmd = commands.add_parser("credits", help="Regenerate the list of works cited in CREDITS.md.")
     cmd.add_argument("--check", action="store_true", help="Only report whether CREDITS.md is up to date.")
     cmd.set_defaults(handler=cmd_credits)
@@ -222,6 +234,62 @@ def cmd_backup(args, root: Path) -> int:
         else:
             print(f"{name}: the cold backup is already the newest copy.")
     return 0
+
+
+def cmd_lakehouse(args, root: Path) -> int:
+    try:
+        from capabilities_pipeline import lakehouse
+    except ImportError as exc:  # the core package can be installed alone
+        raise LoadError("The lakehouse needs the pipeline package. Run `uv sync` in the repository.") from exc
+    try:
+        if args.action == "setup":
+            done = lakehouse.setup(root)
+            print("Set up: " + ", ".join(done) + "." if done else "Already set up.")
+        elif args.action == "publish":
+            published = lakehouse.publish_build(root, build_dir_for(root, args.build_dir))
+            written = sorted(name for name, table in published["tables"].items() if table["written"])
+            print(f"Published the raw tables of build {published['fingerprint'][:12]}: "
+                  f"{len(written)} of {len(published['tables'])} changed"
+                  + (f" ({', '.join(written)})." if written else "."))
+        elif args.action == "check":
+            return print_check(lakehouse.check_engines(root, spark=args.spark))
+        else:
+            print_lakehouse(lakehouse.status(root))
+    except lakehouse.LakehouseError as exc:
+        raise UsageError(str(exc)) from exc
+    except OSError as exc:  # requests' and PyArrow's connection errors
+        raise UsageError(f"The lakehouse isn't reachable ({exc}). Is it running? deploy/compose/lakehouse.sh up") from exc
+    return 0
+
+
+def print_lakehouse(tables: list[dict]) -> None:
+    from datetime import datetime, timezone
+
+    if not tables:
+        print("The lakehouse has no tables yet: `capabilities lakehouse publish` after a build writes raw.")
+    for table in tables:
+        when = ("last written " + datetime.fromtimestamp(table["written_at"] / 1000, timezone.utc).strftime(
+            "%Y-%m-%d %H:%M UTC") if table["written_at"] else "empty, never written")
+        print(f"  {table['table']:32} {table['rows']:>9,} rows  {table['snapshots']:>3} snapshots  {when}")
+
+
+def print_check(result: dict) -> int:
+    """Each table's rows as the catalog records them and as each engine reads them; 1 if any engine disagrees."""
+    engines = [engine for engine in ("duckdb", "spark") if result["tables"] and engine in result["tables"][0]]
+    disagree = 0
+    for table in result["tables"]:
+        counts = "  ".join(f"{engine} {table[engine]:>9,}" for engine in engines)
+        same = all(table[engine] == table["rows"] for engine in engines)
+        disagree += not same
+        print(f"  {'✓' if same else '✗'} {table['table']:32} catalog {table['rows']:>9,}  {counts}")
+    if "spark_to_duckdb" in result:
+        both = result["spark_to_duckdb"]
+        same = both["spark_wrote"] == both["duckdb_read"]
+        disagree += not same
+        print(f"  {'✓' if same else '✗'} Spark wrote {both['table']} ({both['spark_wrote']} rows), DuckDB read "
+              f"{both['duckdb_read']}, and Spark dropped it.")
+    print("Every engine reads the same tables." if not disagree else f"{disagree} disagreements.")
+    return 1 if disagree else 0
 
 
 def cmd_credits(args, root: Path) -> int:

@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# The local lakehouse (ADR 0054): SeaweedFS, Postgres and Apache Polaris in Docker Compose.
+#
+#   deploy/compose/lakehouse.sh up       # write .env with fresh keys (first time only), start, set the catalog up
+#   deploy/compose/lakehouse.sh status   # the services, their memory, and the catalog's tables
+#   deploy/compose/lakehouse.sh spark    # also start Spark Connect (on 8 GB, one engine at a time)
+#   deploy/compose/lakehouse.sh down     # stop everything, keeping the data
+#   deploy/compose/lakehouse.sh reset    # stop and delete the data (the build writes it again)
+#
+# Needs Docker (Docker Desktop or Colima), gum, and uv.
+
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$HERE/../.." && pwd)"
+ENV_FILE="$HERE/.env"
+SECRETS=(POSTGRES_PASSWORD POLARIS_ROOT_SECRET POLARIS_PIPELINE_SECRET POLARIS_READER_SECRET
+         S3_POLARIS_SECRET S3_PIPELINE_SECRET S3_READER_SECRET)
+
+# An array, not a function: gum spin runs a program, and a shell function isn't one.
+COMPOSE=(docker compose --project-directory "$HERE" -f "$HERE/compose.yaml")
+
+title() { gum style --foreground 212 --bold "$1"; }
+ok() { gum style --foreground 42 "✓ $1"; }
+fail() { gum style --foreground 196 "✗ $1" >&2; exit 1; }
+
+require_tools() {
+  for tool in docker gum uv openssl; do
+    command -v "$tool" >/dev/null || fail "$tool isn't installed."
+  done
+  docker info >/dev/null 2>&1 || fail "Docker isn't running: start Docker Desktop (or colima start)."
+}
+
+# Each key is written once and kept: Postgres and SeaweedFS keep the first ones in their volumes.
+write_env() {
+  umask 077
+  touch "$ENV_FILE"
+  local added=0
+  for name in "${SECRETS[@]}"; do
+    if ! grep -q "^$name=" "$ENV_FILE"; then
+      echo "$name=$(openssl rand -hex 16)" >>"$ENV_FILE"
+      added=$((added + 1))
+    fi
+  done
+  [ "$added" -eq 0 ] || ok "Wrote $added new keys to deploy/compose/.env (never committed)."
+}
+
+up() {
+  title "Starting the lakehouse"
+  write_env
+  gum spin --spinner dot --title "SeaweedFS, Postgres and Polaris…" -- "${COMPOSE[@]}" up -d --wait
+  ok "Services are healthy."
+  gum spin --spinner dot --title "Setting up the catalog…" --show-output -- \
+    uv run --project "$ROOT" capabilities lakehouse setup
+  ok "Polaris at http://127.0.0.1:8181, S3 at http://127.0.0.1:8333."
+}
+
+spark() {
+  title "Starting Spark Connect"
+  gum spin --spinner dot --title "Spark (downloads Iceberg's jars the first time)…" -- \
+    "${COMPOSE[@]}" --profile spark up -d --wait spark
+  ok "Spark Connect at sc://127.0.0.1:15002."
+}
+
+status() {
+  title "Services"
+  "${COMPOSE[@]}" ps --format 'table {{.Service}}\t{{.Status}}'
+  title "Memory"
+  docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}' $("${COMPOSE[@]}" ps -q)
+  title "Catalog"
+  uv run --project "$ROOT" capabilities lakehouse status
+}
+
+down() {
+  title "Stopping the lakehouse"
+  "${COMPOSE[@]}" --profile spark down
+  ok "Stopped. The data is kept; lakehouse.sh reset deletes it."
+}
+
+reset() {
+  gum confirm "Delete the lakehouse's data (its tables, snapshots and catalog)?" || exit 0
+  "${COMPOSE[@]}" --profile spark down -v
+  ok "Deleted. The next build on the lakehouse writes every table again."
+}
+
+main() {
+  require_tools
+  case "${1:-}" in
+    up) up ;;
+    spark) spark ;;
+    status) status ;;
+    down) down ;;
+    reset) reset ;;
+    *) gum style "Usage: lakehouse.sh up | spark | status | down | reset"; exit 2 ;;
+  esac
+}
+
+main "$@"
