@@ -1,6 +1,6 @@
 # 0054. Run a local lakehouse on SeaweedFS, Polaris and Postgres in Docker Compose
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-11-28
 
 ## Context
