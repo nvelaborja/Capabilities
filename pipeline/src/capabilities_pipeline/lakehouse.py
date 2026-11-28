@@ -20,7 +20,7 @@ import duckdb
 import pyarrow as pa
 import requests
 from pyiceberg.catalog import Catalog, load_catalog
-from pyiceberg.exceptions import CommitFailedException, NoSuchTableError, RESTError
+from pyiceberg.exceptions import CommitFailedException, NoSuchTableError, RESTError, ValidationError
 
 from .lakehouse_manifest import CATALOG, RAW, compose_dir, record_in_manifest, write_snapshots
 
@@ -313,17 +313,47 @@ def publish_build(root: Path, build_dir: Path) -> dict:
     return {"fingerprint": fingerprint, "tables": published}
 
 
+DERIVED = ("staging", "marts")
+
+
+def prepare_build(root: Path, build_dir: Path) -> dict:
+    """Before dbt builds on the lakehouse (ADR 0055): the raw tables published, and staging and marts cleared, so dbt
+    builds them from nothing. dbt's own drop (DuckDB's) leaves a table's files behind, since it doesn't ask the catalog
+    to purge them; purging here keeps the bucket to one copy of each model."""
+    published = publish_build(root, build_dir)
+    published["purged"] = purge_tables(connect(Principal.from_env(read_env(root), "pipeline")), DERIVED)
+    return published
+
+
+def purge_tables(catalog: Catalog, namespaces: tuple[str, ...]) -> list[str]:
+    """Drop every table in these namespaces with its files (the catalog allows purging, ADR 0054)."""
+    purged = []
+    for namespace in namespaces:
+        if (namespace,) not in catalog.list_namespaces():
+            continue
+        for identifier in catalog.list_tables(namespace):
+            catalog.purge_table(identifier)
+            purged.append(".".join(identifier))
+    return sorted(purged)
+
+
 def table_status(catalog: Catalog) -> list[dict]:
     """Each table in the lakehouse: its rows and snapshots now, and when it was last written."""
     rows = []
     for namespace in NAMESPACES:
         for identifier in sorted(catalog.list_tables(namespace)):
-            table = catalog.load_table(identifier)
+            try:
+                table = catalog.load_table(identifier)
+            except ValidationError as exc:
+                # Another engine can write what PyIceberg can't read yet, such as Iceberg's format 3 geometry.
+                rows.append({"table": ".".join(identifier), "unreadable": str(exc)})
+                continue
             current = table.current_snapshot()
             summary = current.summary.additional_properties if current and current.summary else {}
             rows.append({
                 "table": ".".join(identifier),
-                "rows": int(summary.get("total-records", 0)),
+                # Rows a later delete removed are still counted in total-records, as position deletes.
+                "rows": int(summary.get("total-records", 0)) - int(summary.get("total-position-deletes", 0)),
                 "snapshots": len(table.snapshots()),
                 "snapshot_id": current.snapshot_id if current else None,
                 "written_at": current.timestamp_ms if current else None,
@@ -371,7 +401,7 @@ def check_engines(root: Path, spark: bool = False) -> dict:
     # Spark first, so that a stopped Spark Connect fails the check before any counting.
     session = spark_session() if spark else None
     reader = Principal.from_env(env, "reader")
-    tables = table_status(connect(reader))
+    tables = [table for table in table_status(connect(reader)) if "unreadable" not in table]
     connection = duckdb.connect()
     attach_duckdb(connection, reader)
     for table in tables:

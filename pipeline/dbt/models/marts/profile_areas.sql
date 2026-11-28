@@ -63,9 +63,12 @@ areas as (
         -- The years Cliopatria's rows cover, which can start before the profile's and end after them.
         min(row_from_year) as cliopatria_from_year,
         max(row_to_year) as cliopatria_to_year,
-        -- Rows of one entity can carry different items: the latest row's, so every build gives the same one.
-        arg_max(wikidata, row_to_year) as wikidata,
-        st_union_agg(geometry) as geometry
+        -- Rows of one entity can carry different items: the latest row's, so every build gives the same one. Rows of
+        -- different entities can end in the same year: then the last by name, then by item.
+        arg_max(wikidata, {'to': row_to_year, 'name': name, 'item': wikidata}) as wikidata,
+        -- In a fixed order: the union's vertices come out in the order its parts go in, and a table scan's order isn't
+        -- fixed (the lakehouse's differs from the warehouse's).
+        st_union_agg(geometry order by row_from_year, name) as geometry
     from matched
     group by id, origin
 )

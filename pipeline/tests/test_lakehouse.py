@@ -6,13 +6,14 @@ import shutil
 import socket
 
 import duckdb
+import pyarrow as pa
 import pytest
 from dagster import AssetKey
 from pyiceberg.catalog.sql import SqlCatalog
 
 from capabilities.built import MANIFEST_FILE, graph_dir
-from capabilities_pipeline.lakehouse import (CONTENT, FINGERPRINT, LakehouseError, Principal, publish_raw, read_env,
-                                             spark_session)
+from capabilities_pipeline.lakehouse import (CONTENT, DERIVED, FINGERPRINT, LakehouseError, Principal, publish_raw,
+                                             purge_tables, read_env, spark_session)
 from capabilities_pipeline.lakehouse_manifest import read_snapshots, record_in_manifest, write_snapshots
 
 LAKEHOUSE_RAW = AssetKey(["lakehouse", "raw"])
@@ -167,8 +168,47 @@ class TestDagster:
         without = definitions(repo_root, tmp_path / "build", lakehouse=False).resolve_asset_graph()
         assert LAKEHOUSE_RAW not in without.get_all_asset_keys()
 
+    def test_on_the_lakehouse_target_dbt_builds_there_and_the_raw_step_publishes(self, repo_root, tmp_path,
+                                                                                 monkeypatch):
+        # given: the lakehouse target, with keys in the environment as deploy/compose/.env would give them
+        for name in ("CAPABILITIES_BUILD_DIR", "DBT_LOG_PATH", "DBT_TARGET_PATH", "DO_NOT_TRACK"):
+            monkeypatch.delenv(name, raising=False)
+        from capabilities_pipeline import assets
+
+        def keys(root):
+            monkeypatch.setenv("POLARIS_PIPELINE_SECRET", "a")
+            monkeypatch.setenv("S3_PIPELINE_SECRET", "b")
+        monkeypatch.setattr(assets, "lakehouse_environment", keys)
+        # when: Dagster loads the definitions
+        defs = assets.definitions(repo_root, tmp_path / "build", lakehouse=True, target="lakehouse")
+        # then: dbt runs on that target, and no separate asset publishes the raw tables after the graph
+        assert defs.resources["dbt"].target == "lakehouse"
+        assert LAKEHOUSE_RAW not in defs.resolve_asset_graph().get_all_asset_keys()
+
+
+class TestDerivedTables:
+    def test_a_lakehouse_build_clears_staging_and_marts_but_keeps_raw(self, catalog):
+        # given: a table in each namespace
+        for namespace in ("raw", "staging", "marts"):
+            catalog.create_namespace(namespace)
+            catalog.create_table(f"{namespace}.example", schema=pa.schema([("id", pa.string())]))
+        # when: the derived namespaces are purged before dbt builds them again
+        purged = purge_tables(catalog, DERIVED)
+        # then: only raw is left, with its history
+        assert purged == ["marts.example", "staging.example"]
+        assert [catalog.list_tables(namespace) for namespace in ("raw", "staging", "marts")] == [
+            [("raw", "example")], [], []]
+
 
 class TestCommandLine:
+    def test_building_on_the_lakehouse_without_it_says_how_to_start_it(self, tmp_path, capsys):
+        from capabilities.cli import main
+
+        # given: a root where the lakehouse was never started (no deploy/compose/.env)
+        # when/then: the build stops before loading anything, with how to start it
+        assert main(["--root", str(tmp_path), "--build-dir", str(tmp_path / "build"), "build", "--lakehouse"]) == 2
+        assert "lakehouse.sh up" in capsys.readouterr().err
+
     @pytest.mark.parametrize("action", ["setup", "status", "publish", "check"])
     def test_without_the_lakehouse_each_command_says_how_to_start_it(self, tmp_path, capsys, action):
         from capabilities.cli import main

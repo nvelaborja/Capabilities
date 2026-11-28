@@ -44,7 +44,8 @@ from .agents.branch import Downloads
 from .agents.curate import Settings
 from .agents.recheck import RecheckSettings, recheck as recheck_facts
 from .agents.run import run_agents
-from .build import DBT_PROJECT, dbt_environment, dbt_target_path, load_inputs, write_manifest
+from .build import (DBT_PROJECT, LAKEHOUSE, LOCAL, dbt_environment, dbt_target_path, lakehouse_environment, load_inputs,
+                    write_manifest)
 from .lakehouse_manifest import lakehouse_set_up
 from .upstream import (CLIOPATRIA, MRDS, PLEIADES, PLEIADES_PERIODS, REFERENCES, REPORTS, SESHAT, WIKIDATA,
                        WIKIDATA_ITEMS, Dataset, fetch_or_fall_back)
@@ -109,10 +110,15 @@ class RecheckConfig(Config):
     report_failures: bool = False  # open a GitHub issue labelled `report` for each fact that doesn't hold
 
 
-def definitions(root: Path, build_dir: Path, lakehouse: bool | None = None) -> Definitions:
-    """The build's assets and jobs. `lakehouse` adds the lakehouse's assets; by default, when it has been set up here."""
+def definitions(root: Path, build_dir: Path, lakehouse: bool | None = None, target: str = LOCAL) -> Definitions:
+    """The build's assets and jobs. `lakehouse` adds the asset that publishes the raw tables after a local build; by
+    default, when the lakehouse has been set up here. `target` is where dbt builds: `local`, or `lakehouse`, where the
+    raw step also publishes the raw tables and clears staging and marts, and dbt builds them as Iceberg tables
+    (ADR 0055)."""
     dbt_environment(build_dir)
-    project = DbtProject(DBT_PROJECT, target_path=dbt_target_path(build_dir))
+    if target == LAKEHOUSE:
+        lakehouse_environment(root)
+    project = DbtProject(DBT_PROJECT, target_path=dbt_target_path(build_dir), target=target)
     # Dagster reads the dbt project's shape from its manifest. Parsing takes a few seconds, and doing it on every load
     # means a new or renamed model shows up without a separate step.
     project.preparer.prepare(project)
@@ -270,9 +276,15 @@ def definitions(root: Path, build_dir: Path, lakehouse: bool | None = None) -> D
             for name in descriptions
         ],
     )
-    def raw_tables():
+    def raw_tables(context: AssetExecutionContext):
         """One step, as in `capabilities build`: the fingerprint must be taken once, before any input is read."""
         loaded = load_inputs(root, build_dir)
+        if target == LAKEHOUSE:
+            from .lakehouse import prepare_build
+
+            prepared = prepare_build(root, build_dir)
+            context.log.info(f"Published the raw tables to the lakehouse and cleared {len(prepared['purged'])} derived "
+                             "tables for dbt to build again.")
         yield MaterializeResult(asset_key=raw["curated_documents"], metadata={"documents": loaded["documents"]})
         yield MaterializeResult(asset_key=raw["mrds_sources"], metadata={"rules": loaded["crosswalks"]["mrds_sources"]})
         yield MaterializeResult(
@@ -303,7 +315,7 @@ def definitions(root: Path, build_dir: Path, lakehouse: bool | None = None) -> D
         "manifest matches its inputs (ADR 0038).",
     )
     def graph_manifest() -> MaterializeResult:
-        manifest = write_manifest(root, build_dir)
+        manifest = write_manifest(root, build_dir, target)
         return MaterializeResult(
             metadata={
                 "nodes": manifest["tables"][NODES_FILE],
@@ -408,7 +420,8 @@ def definitions(root: Path, build_dir: Path, lakehouse: bool | None = None) -> D
                 cliopatria_snapshot, seshat_snapshot, reference_candidates_snapshot, github_reports_snapshot, raw_tables,
                 graph_models, graph_manifest, backtest]
         # Only once the lakehouse has been set up on this machine, so `dg launch --assets '*'` works without it.
-        + ([lakehouse_raw] if (lakehouse_set_up(root) if lakehouse is None else lakehouse) else []),
+        # On the lakehouse target, the raw step publishes them itself.
+        + ([lakehouse_raw] if target == LOCAL and (lakehouse_set_up(root) if lakehouse is None else lakehouse) else []),
         jobs=[agent_curation, agent_recheck],
-        resources={"dbt": DbtCliResource(project_dir=project), "downloads": UpstreamDownloads()},
+        resources={"dbt": DbtCliResource(project_dir=project, target=target), "downloads": UpstreamDownloads()},
     )

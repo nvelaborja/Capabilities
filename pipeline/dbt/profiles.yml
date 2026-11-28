@@ -8,3 +8,36 @@ capabilities:
       # Geometry types and functions (ST_Point, ST_IsValid). DuckDB downloads the extension once, on first use.
       extensions: [spatial]
       threads: 1
+    # The local lakehouse (ADR 0055): DuckDB with the Polaris catalog attached as `lake`, as the pipeline principal. Raw
+    # tables are read from it, staging and marts written to it, and the marts also written to graph/ as above. Its keys
+    # come from deploy/compose/.env, which the build reads into the environment (never on a command line).
+    lakehouse:
+      type: duckdb
+      path: "{{ env_var('CAPABILITIES_BUILD_DIR') }}/lakehouse.duckdb"
+      external_root: "{{ env_var('CAPABILITIES_BUILD_DIR') }}/graph"
+      extensions: [spatial, iceberg, httpfs]
+      threads: 1
+      secrets:
+        - type: iceberg
+          name: polaris
+          client_id: pipeline
+          client_secret: "{{ env_var('POLARIS_PIPELINE_SECRET') }}"
+          oauth2_server_uri: "{{ env_var('CAPABILITIES_POLARIS_URL', 'http://127.0.0.1:8181') }}/api/catalog/v1/oauth/tokens"
+          oauth2_scope: PRINCIPAL_ROLE:ALL
+        - type: s3
+          name: seaweedfs
+          key_id: pipeline
+          secret: "{{ env_var('S3_PIPELINE_SECRET') }}"
+          endpoint: "{{ env_var('CAPABILITIES_S3_HOST', '127.0.0.1:8333') }}"
+          url_style: path
+          use_ssl: "false"
+          region: us-east-1
+      attach:
+        - path: capabilities
+          alias: lake
+          options:
+            type: iceberg
+            endpoint: "{{ env_var('CAPABILITIES_POLARIS_URL', 'http://127.0.0.1:8181') }}/api/catalog"
+            secret: polaris
+            # No vended credentials without STS (ADR 0054): DuckDB uses the S3 secret above.
+            access_delegation_mode: none
