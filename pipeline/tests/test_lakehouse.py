@@ -2,6 +2,8 @@
 holds, with no server. The Compose stack itself is checked by `capabilities lakehouse check`, not here."""
 
 import json
+import shutil
+import socket
 
 import duckdb
 import pytest
@@ -9,7 +11,8 @@ from dagster import AssetKey
 from pyiceberg.catalog.sql import SqlCatalog
 
 from capabilities.built import MANIFEST_FILE, graph_dir
-from capabilities_pipeline.lakehouse import CONTENT, FINGERPRINT, LakehouseError, Principal, publish_raw, read_env
+from capabilities_pipeline.lakehouse import (CONTENT, FINGERPRINT, LakehouseError, Principal, publish_raw, read_env,
+                                             spark_session)
 from capabilities_pipeline.lakehouse_manifest import read_snapshots, record_in_manifest, write_snapshots
 
 LAKEHOUSE_RAW = AssetKey(["lakehouse", "raw"])
@@ -123,19 +126,19 @@ class TestRecordingSnapshots:
         assert json.loads(manifest.read_text())["lakehouse"] == {"catalog": "capabilities",
                                                                  "tables": {"raw.deposits": 8}}
 
-    def test_a_build_records_the_snapshots_published_from_its_inputs(self, repo_root, built_dir):
-        from capabilities_pipeline.build import write_manifest
+    def test_a_build_records_the_snapshots_published_from_its_inputs(self, repo_root, built_dir, tmp_path):
+        from capabilities_pipeline.build import WAREHOUSE_FILE, write_manifest
 
-        fingerprint = json.loads((graph_dir(built_dir) / MANIFEST_FILE).read_text())["fingerprint"]
-        lakehouse = built_dir / "lakehouse.json"
-        try:
-            write_snapshots(built_dir, fingerprint, {"deposits": {"snapshot_id": 9}})
-            assert write_manifest(repo_root, built_dir)["lakehouse"]["tables"] == {"raw.deposits": 9}
-            write_snapshots(built_dir, "another build", {"deposits": {"snapshot_id": 9}})
-            assert "lakehouse" not in write_manifest(repo_root, built_dir)
-        finally:
-            lakehouse.unlink(missing_ok=True)
-            write_manifest(repo_root, built_dir)
+        # given: a copy of the shared build, so that rewriting its manifest leaves the other tests' alone
+        build_dir = tmp_path / "build"
+        shutil.copytree(graph_dir(built_dir), graph_dir(build_dir))
+        shutil.copy(built_dir / WAREHOUSE_FILE, build_dir / WAREHOUSE_FILE)
+        fingerprint = json.loads((graph_dir(build_dir) / MANIFEST_FILE).read_text())["fingerprint"]
+        # when/then: snapshots published from the same inputs join the manifest, and others don't
+        write_snapshots(build_dir, fingerprint, {"deposits": {"snapshot_id": 9}})
+        assert write_manifest(repo_root, build_dir)["lakehouse"]["tables"] == {"raw.deposits": 9}
+        write_snapshots(build_dir, "another build", {"deposits": {"snapshot_id": 9}})
+        assert "lakehouse" not in write_manifest(repo_root, build_dir)
 
 
 class TestTheStacksKeys:
@@ -178,3 +181,30 @@ class TestCommandLine:
         # then: it stops with how to start the lakehouse, not a traceback
         assert code == 2
         assert "lakehouse.sh up" in capsys.readouterr().err
+
+    def test_a_refusal_from_the_catalog_is_one_line_not_a_traceback(self, tmp_path, capsys, monkeypatch):
+        from pyiceberg.exceptions import ForbiddenError
+
+        from capabilities.cli import main
+        from capabilities_pipeline import lakehouse
+
+        # given: a catalog that refuses, as Polaris does after the keys changed without a reset
+        def refuse(root):
+            raise ForbiddenError("ForbiddenException: Principal 'reader' is not authorized for op LIST_TABLES\nmore")
+        monkeypatch.setattr(lakehouse, "status", refuse)
+        # when/then: the command stops with the step and the catalog's first line
+        assert main(["--root", str(tmp_path), "lakehouse", "status"]) == 2
+        error = capsys.readouterr().err
+        assert "lakehouse status failed: ForbiddenError" in error and "LIST_TABLES" in error
+        assert "more" not in error and "Traceback" not in error
+
+
+class TestSpark:
+    def test_a_stopped_spark_connect_fails_at_once_with_how_to_start_it(self):
+        # given: a port nothing listens on
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        # when/then: no minutes of retries, but how to start Spark
+        with pytest.raises(LakehouseError, match="lakehouse.sh spark"):
+            spark_session(f"sc://127.0.0.1:{port}")

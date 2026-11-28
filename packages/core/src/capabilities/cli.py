@@ -259,6 +259,9 @@ def cmd_lakehouse(args, root: Path) -> int:
         raise UsageError(str(exc)) from exc
     except OSError as exc:  # requests' and PyArrow's connection errors
         raise UsageError(f"The lakehouse isn't reachable ({exc}). Is it running? deploy/compose/lakehouse.sh up") from exc
+    except lakehouse.engine_errors() as exc:
+        message = str(exc).strip().splitlines()[0] if str(exc).strip() else ""
+        raise UsageError(f"lakehouse {args.action} failed: {type(exc).__name__}: {message[:300]}") from exc
     return 0
 
 

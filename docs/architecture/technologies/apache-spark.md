@@ -45,6 +45,7 @@ spark.sql("select snapshot_id, committed_at, operation from raw.mrds_deposits.sn
 ## Things to know
 
 - **The client's version must match the server's** (4.1.x here). `pyspark-client` is pinned below 4.2.
+- **A stopped server makes the client retry for many minutes.** So `spark_session` first checks that port 15002 answers, and stops at once if it doesn't.
 - **The catalog's settings are in `spark-defaults.conf`, not on the command line.** The start script logs its command line, and the catalog's credential is a secret.
 - **The healthcheck opens the port without sending anything.** Writing a byte to it makes Spark log a malformed gRPC request.
 - **The first start downloads Iceberg's jars** (from Maven Central); later starts use the volume's cache.

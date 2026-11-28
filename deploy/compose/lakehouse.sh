@@ -48,7 +48,7 @@ write_env() {
 up() {
   title "Starting the lakehouse"
   write_env
-  gum spin --spinner dot --title "SeaweedFS, Postgres and Polaris…" -- "${COMPOSE[@]}" up -d --wait
+  gum spin --spinner dot --show-error --title "SeaweedFS, Postgres and Polaris…" -- "${COMPOSE[@]}" up -d --wait
   ok "Services are healthy."
   gum spin --spinner dot --title "Setting up the catalog…" --show-output -- \
     uv run --project "$ROOT" capabilities lakehouse setup
@@ -57,16 +57,24 @@ up() {
 
 spark() {
   title "Starting Spark Connect"
-  gum spin --spinner dot --title "Spark (downloads Iceberg's jars the first time)…" -- \
+  gum spin --spinner dot --show-error --title "Spark (downloads Iceberg's jars the first time)…" -- \
     "${COMPOSE[@]}" --profile spark up -d --wait spark
   ok "Spark Connect at sc://127.0.0.1:15002."
 }
 
 status() {
+  # Without ids, docker stats would list every container on the machine, not only the lakehouse's.
+  local running
+  running="$("${COMPOSE[@]}" ps -q)"
+  if [ -z "$running" ]; then
+    gum style "Not running: deploy/compose/lakehouse.sh up starts it."
+    return 0
+  fi
   title "Services"
   "${COMPOSE[@]}" ps --format 'table {{.Service}}\t{{.Status}}'
   title "Memory"
-  docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}' $("${COMPOSE[@]}" ps -q)
+  # shellcheck disable=SC2086  # one id per word
+  docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}' $running
   title "Catalog"
   uv run --project "$ROOT" capabilities lakehouse status
 }

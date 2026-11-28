@@ -11,14 +11,16 @@ from __future__ import annotations
 
 import hashlib
 import json
+import socket
 from dataclasses import dataclass
+from urllib.parse import urlparse
 from pathlib import Path
 
 import duckdb
 import pyarrow as pa
 import requests
 from pyiceberg.catalog import Catalog, load_catalog
-from pyiceberg.exceptions import NoSuchTableError
+from pyiceberg.exceptions import CommitFailedException, NoSuchTableError, RESTError
 
 from .lakehouse_manifest import CATALOG, RAW, compose_dir, record_in_manifest, write_snapshots
 
@@ -44,6 +46,14 @@ ROLES = {
 
 class LakehouseError(Exception):
     """The lakehouse isn't set up, isn't running, or refused a request."""
+
+
+def engine_errors() -> tuple[type[Exception], ...]:
+    """What the catalog, DuckDB and Spark raise when they refuse or fail, for the command line to report in a line: a
+    403 after keys changed without a reset, a table DuckDB can't read, a Spark query that fails."""
+    from pyspark.errors import PySparkException
+
+    return RESTError, NoSuchTableError, CommitFailedException, duckdb.Error, PySparkException
 
 
 def read_env(root: Path) -> dict[str, str]:
@@ -358,6 +368,8 @@ def check_engines(root: Path, spark: bool = False) -> dict:
     """Count every table as the catalog records it, as DuckDB reads it (as the reader), and, with Spark Connect up, as
     Spark reads it. With Spark, also the other direction: Spark writes a table and DuckDB reads it."""
     env = read_env(root)
+    # Spark first, so that a stopped Spark Connect fails the check before any counting.
+    session = spark_session() if spark else None
     reader = Principal.from_env(env, "reader")
     tables = table_status(connect(reader))
     connection = duckdb.connect()
@@ -365,8 +377,7 @@ def check_engines(root: Path, spark: bool = False) -> dict:
     for table in tables:
         table["duckdb"] = connection.execute(f"select count(*) from lake.{table['table']}").fetchall()[0][0]
     result = {"tables": tables}
-    if spark:
-        session = spark_session()
+    if session is not None:
         for table in tables:
             table["spark"] = session.sql(f"select count(*) from lake.{table['table']}").collect()[0][0]
         result["spark_to_duckdb"] = spark_writes_duckdb_reads(session, connection)
@@ -376,7 +387,17 @@ def check_engines(root: Path, spark: bool = False) -> dict:
 def spark_session(url: str = SPARK_URL):
     from pyspark.sql import SparkSession
 
+    require_listening(url)
     return SparkSession.builder.remote(url).getOrCreate()
+
+
+def require_listening(url: str, timeout_s: float = 2.0) -> None:
+    """Stop at once if nothing answers at Spark Connect's address: its client would otherwise retry for many minutes."""
+    address = urlparse(url)
+    try:
+        socket.create_connection((address.hostname, address.port), timeout=timeout_s).close()
+    except OSError:
+        raise LakehouseError(f"Spark Connect isn't running at {url}: start it with deploy/compose/lakehouse.sh spark.") from None
 
 
 def spark_writes_duckdb_reads(session, connection: duckdb.DuckDBPyConnection) -> dict:
