@@ -33,6 +33,7 @@ Compose runs the local lakehouse ([ADR 0054](../../adr/0054-run-a-local-lakehous
 | `polaris-bootstrap` | `apache/polaris-admin-tool:1.9.0` | 384 MB | creates the realm, once, then exits |
 | `polaris` | `apache/polaris:1.9.0` | 768 MB | the Iceberg catalog |
 | `spark` (profile `spark`) | `apache/spark:4.1.4` | 1.5 GB | [Spark Connect](apache-spark.md), on demand |
+| `trino` (profile `trino`) | `trinodb/trino:484` | 1.5 GB | [Trino](trino.md), on demand |
 
 - **Secrets come from `deploy/compose/.env`**, which `lakehouse.sh up` writes the first time with random keys (`openssl rand`), and which git ignores. SeaweedFS's identity file and Spark's `spark-defaults.conf` are inline configs, filled in from it.
 - **Small enough for an 8 GB laptop.** Measured on 2026-11-28 with the raw tables written: Polaris about 320 MB, SeaweedFS about 330 MB, Postgres about 30 MB; Spark about 420 MB when started and 740 MB after the engine check. Spark and Trino are profiles, started one at a time.
@@ -49,7 +50,8 @@ Compose runs the local lakehouse ([ADR 0054](../../adr/0054-run-a-local-lakehous
 ```bash
 deploy/compose/lakehouse.sh up       # keys (first time), services, catalog setup
 deploy/compose/lakehouse.sh status   # services, memory, tables
-deploy/compose/lakehouse.sh spark    # Spark Connect too
+deploy/compose/lakehouse.sh spark    # Spark Connect too (stops Trino)
+deploy/compose/lakehouse.sh trino    # Trino instead (stops Spark); lakehouse.sh sql '<query>' runs one
 deploy/compose/lakehouse.sh down     # stop, keeping the data
 deploy/compose/lakehouse.sh reset    # stop and delete the data (asks first)
 docker compose -f deploy/compose/compose.yaml logs polaris   # one service's log

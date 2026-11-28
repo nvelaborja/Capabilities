@@ -59,6 +59,15 @@ The checks that compare two tables are *singular* tests: SQL files in `pipeline/
 
 The build calls dbt from Python, through `dbtRunner` (dbt's programmatic API), with the target and log paths inside the build directory, so nothing is written into the source tree. dbt's anonymous usage statistics are turned off. [Dagster](dagster.md) runs the same project through dagster-dbt, which turns each model into an asset and each test into an asset check.
 
+**Two targets.** `local`, the default, builds in the DuckDB warehouse as above. `lakehouse` builds the same models in the local lakehouse ([ADR 0055](../../adr/0055-run-dbt-on-duckdb-against-iceberg-with-a-materialization-of-our-own.md)): DuckDB with the [Polaris](apache-polaris.md) catalog attached as `lake`. Staging and marts use our own materialization, `iceberg_table` (`pipeline/dbt/macros/iceberg.sql`), which does four things:
+
+- writes each model as an [Iceberg](apache-iceberg.md) table, `lake.staging.<model>` or `lake.marts.<model>`, in types every engine reads (JSON as text, geometries as WKB);
+- puts a DuckDB view of the model's name over it that gives the types back, so `ref()` returns what it returns locally and the models don't change;
+- drops and creates the table each build;
+- writes each mart to `graph/` exactly as the `external` materialization would.
+
+The build purges staging and marts before dbt runs, since DuckDB's drop leaves files behind. A *custom materialization* is a Jinja macro (`{% materialization name, adapter='duckdb' %}`) that receives the model's compiled SQL and runs whatever statements it needs; ours exists because dbt's own table materialization renames a new table over the old one in one transaction, which DuckDB can't commit to a REST catalog.
+
 Why dbt: transformations become plain SQL with tests and lineage, each new input is one more source and a few models, and it is the standard tool on data platform teams. MRDS showed the pattern: one raw source, one staging model, one mart. In M9 the same project should run on Databricks.
 
 ## Where it lives
@@ -72,10 +81,13 @@ Why dbt: transformations become plain SQL with tests and lineage, each new input
 | Marts and tests | `pipeline/dbt/models/marts/` |
 | Singular tests | `pipeline/dbt/tests/` |
 | How the build runs dbt | `pipeline/src/capabilities_pipeline/build.py` (`run_dbt`) |
+| The lakehouse target's materialization and schema names | `pipeline/dbt/macros/iceberg.sql` |
+| The lakehouse target's typed views | `build/lakehouse.duckdb` (generated; meaningless without the lakehouse) |
 | Compiled SQL, run results, logs | `build/dbt/target/`, `build/dbt/logs/` |
 
 ```bash
 uv run capabilities build       # loads the raw table, then runs dbt build
+uv run capabilities build --lakehouse   # the same models as Iceberg tables in the lakehouse (deploy/compose/lakehouse.sh up)
 # Running dbt directly, after one build has loaded the raw table. dbt resolves relative paths from the
 # project directory, so pass absolute ones.
 export CAPABILITIES_BUILD_DIR=$PWD/build
@@ -94,6 +106,8 @@ uv run dbt docs generate --project-dir pipeline/dbt --profiles-dir pipeline/dbt 
 - **Crosswalks are not seeds.** dbt reads seeds only from paths inside its project, and saves each seed's compiled SQL at `target/run/<project>/<seed path>`. With an absolute seed path, that is the seed's own path, so dbt overwrote the CSV with SQL. Our crosswalks are curated data in `data/crosswalks/`, read from whichever root a build uses, so Python loads them as raw tables ([ADR 0041](../../adr/0041-place-sources-with-mrds-deposits-through-a-crosswalk.md)).
 - An `external` model with no rows is written as **one row of nulls**, so the file keeps its column types; dbt-duckdb's own view filters it out. Anything else that reads the file must skip it too (we count `id`, not rows).
 - Lambdas in DuckDB 2.0 SQL are written `lambda x: trim(x)`; the old `x -> trim(x)` is an error.
+- **On the lakehouse, a model can't rely on row order.** Iceberg tables are read in a different order from the warehouse's views; an aggregate whose result depends on order (`st_union_agg`, `arg_max` with ties) needs an explicit one. Two did, in `profile_areas`.
+- **Custom schemas** are prefixed with the target's schema by default (`main_staging`); `generate_schema_name` keeps them as written, and only on the lakehouse target.
 
 ## Further reading
 
@@ -102,5 +116,6 @@ uv run dbt docs generate --project-dir pipeline/dbt --profiles-dir pipeline/dbt 
 3. [Data tests](https://docs.getdbt.com/docs/build/data-tests).
 4. [How we structure our dbt projects](https://docs.getdbt.com/best-practices/how-we-structure/1-guide-overview): the staging, intermediate and marts convention.
 5. [`dbt build`](https://docs.getdbt.com/reference/commands/build), [profiles.yml](https://docs.getdbt.com/docs/core/connect-data-platform/profiles.yml) and [programmatic invocations](https://docs.getdbt.com/reference/programmatic-invocations).
-6. [dbt-duckdb](https://github.com/duckdb/dbt-duckdb): the adapter, including external materializations.
-7. [Medallion architecture](https://www.databricks.com/glossary/medallion-architecture) (Databricks glossary).
+6. [dbt-duckdb](https://github.com/duckdb/dbt-duckdb): the adapter, including external materializations and attaching catalogs.
+7. [Creating new materializations](https://docs.getdbt.com/guides/create-new-materializations) and [custom schemas](https://docs.getdbt.com/docs/build/custom-schemas).
+8. [Medallion architecture](https://www.databricks.com/glossary/medallion-architecture) (Databricks glossary).

@@ -33,7 +33,8 @@ The build's raw tables are copied into Iceberg after each build, when the local 
 - **The manifest records the snapshots.** `build/graph/manifest.json` gets a `lakehouse` entry with each raw table's snapshot id, so you can tell which data a build used, and read it again.
 - **Schema evolution happens on its own.** If an upstream dataset grows a column, the next publish adds it to the table's schema (PyIceberg's `union_by_name`) before writing. Old snapshots still read.
 - **Written with PyIceberg**, the Python implementation: no JVM, and the tests run it against its SQL catalog (SQLite and local files) with no server.
-- **Read by two engines.** DuckDB's Iceberg extension and Spark read the same tables through Polaris (`capabilities lakehouse check --spark`).
+- **Staging and marts too**, with `capabilities build --lakehouse` ([ADR 0055](../../adr/0055-run-dbt-on-duckdb-against-iceberg-with-a-materialization-of-our-own.md)): dbt on DuckDB writes each model as an Iceberg table, JSON as text and geometries as WKB, and recreates it each build. Unlike the raw tables, they keep no history of their own: their history is the raw snapshots the manifest names.
+- **Read by three engines.** DuckDB's Iceberg extension, Spark and Trino read the same tables through Polaris (`capabilities lakehouse check --spark`, `lakehouse.sh sql`).
 
 ## Where it lives
 
@@ -68,6 +69,8 @@ old = table.scan(snapshot_id=table.snapshots()[0].snapshot_id).to_arrow()   # ti
 - **Iceberg has no JSON type.** JSON columns are cast to text when published.
 - **Timestamps with a zone are UTC.** The publisher sets DuckDB's `TimeZone` to UTC before handing rows to Arrow; otherwise PyIceberg refuses the machine's zone.
 - **Overwrite, not append.** A raw table holds one build's input, so a changed table is overwritten; its history is in its snapshots.
+- **Format 3 geometry doesn't travel yet.** DuckDB writes it and Trino reads it, but Spark 4.1 rejects DuckDB's coordinate reference system and PyIceberg 0.12 can't load the table (November 2026). So geometries are stored as WKB in format 2 tables.
+- **DuckDB deletes with position-delete files**, keeping old data files live; and its `DROP TABLE` doesn't purge. So the build recreates models rather than replacing their rows, and purges them through the catalog first.
 - **Partitioning is left for later.** The largest raw table, MRDS, is 304,632 rows: small enough that partitioning wouldn't pay yet.
 
 ## Further reading

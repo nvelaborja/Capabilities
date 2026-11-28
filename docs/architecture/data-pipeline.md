@@ -10,7 +10,7 @@ Reference for how the graph is built: inputs, stages, tables, outputs, checks an
 | **Output** | `build/graph/graph_nodes.parquet` (one row per node), `build/graph/graph_facts.parquet` (where each quantity value comes from), `build/graph/source_occurrences.parquet` (where sources are found, GeoParquet), `build/graph/curation_queue.parquet` (the gaps the build found), `build/graph/reference_checks.parquet` (each cited work checked against OpenAlex and Crossref), `build/graph/profile_areas.parquet`, `profile_occurrences.parquet` and `profile_sources.parquet` (each profile's area, the places inside it, and the sources it had from the map), `build/graph/history_codings.parquet` (what Seshat says each polity had) and `build/graph/manifest.json`. After the build, the comparison with history writes `backtest_results.parquet`, `graph_gaps.parquet` and `backtest.json`. |
 | **Run by** | `uv run capabilities build`, or automatically by `need`, `explore`, `check` and `serve` when the output is missing or stale. Or Dagster: the same steps as assets, plus downloading upstream snapshots, with lineage, checks and run history (see [Orchestration](#orchestration-dagster)). Only Dagster downloads. |
 | **Code** | `pipeline/src/capabilities_pipeline/build.py` (extract, load, run dbt, manifest), `upstream.py` (downloading and loading snapshots), `citations.py` (looking up cited works and checking links), `lakehouse.py` and `lakehouse_manifest.py` (the raw tables in Iceberg, [Lakehouse](#lakehouse)), `assets.py` and `definitions.py` (the same steps as Dagster assets), and `pipeline/dbt/` (the dbt project). Reading: `packages/core/src/capabilities/built.py`. |
-| **Engine** | DuckDB with its spatial extension, through dbt Core and the dbt-duckdb adapter. |
+| **Engine** | DuckDB with its spatial extension, through dbt Core and the dbt-duckdb adapter: in the DuckDB warehouse (target `local`, the default), or on the lakehouse's Iceberg tables (target `lakehouse`, see [Lakehouse](#lakehouse)). |
 | **Time** | About 7 seconds with `capabilities build`; about 45 seconds as a Dagster run that downloads MRDS again. The Wikidata query takes under a second; looking up the cited works about a minute and a half, mostly Crossref's limit of one search a second. |
 
 ## Stages
@@ -402,6 +402,7 @@ The build counts the rows in each Parquet file and writes **`build/graph/manifes
 | `fingerprint` | SHA-256 over the path and bytes of every input file and of the pipeline's code (below). |
 | `built_at` | UTC time of the build. |
 | `git_commit` | The commit checked out, if git is available. |
+| `target` | Where dbt built it: `local` (the warehouse) or `lakehouse` (Iceberg tables, [Lakehouse](#lakehouse)). |
 | `tables` | Row count per file, e.g. `{"graph_nodes.parquet": 203, "source_occurrences.parquet": 39541, "curation_queue.parquet": 264, "profile_areas.parquet": 269, "history_codings.parquet": 1340, …}`. |
 | `upstream` | The snapshot loaded for every dataset: `url`, `retrieved_at`, `sha256`, `rows`, `license`, and `copy` (`download` or `backup`); and `release` for Cliopatria. |
 | `lakehouse` | Only once the raw tables were published from this build's inputs: the catalog, and each raw table's Iceberg snapshot id (`null` for a table that has always been empty). See [Lakehouse](#lakehouse). |
@@ -427,6 +428,24 @@ When the local lakehouse is running, the raw tables are also kept as [Apache Ice
 **Reading.** DuckDB attaches the catalog as the reader (`attach_duckdb`), and Spark, through Spark Connect, uses it as the pipeline. `capabilities lakehouse check` counts every table as the catalog records it and as DuckDB reads it; with `--spark`, as Spark reads it too, and then Spark writes `staging.engine_check`, DuckDB reads it, and Spark drops it.
 
 On 2026-11-28, publishing the 18 raw tables from nothing took about 6 seconds, and a second publish wrote nothing. Going from an empty stack to every table checked in both engines took 69 seconds.
+
+### Building on the lakehouse
+
+`uv run capabilities build --lakehouse` builds staging and marts in the lakehouse too ([ADR 0055](../adr/0055-run-dbt-on-duckdb-against-iceberg-with-a-materialization-of-our-own.md)). In Dagster, set `CAPABILITIES_DBT_TARGET=lakehouse` before loading the definitions. The steps:
+
+1. **Load**, as always, into the DuckDB warehouse. The fingerprint is taken there.
+2. **Publish** the raw tables to Iceberg (above), and **purge** every table in `staging` and `marts`. dbt builds them from nothing, and DuckDB's own drop would leave their files behind.
+3. **`dbt build --target lakehouse`.** DuckDB attaches Polaris as `lake`, as the pipeline principal, with keys from `deploy/compose/.env` in the environment. Sources read `lake.raw.*`. Each staging model and mart uses the `iceberg_table` materialization (`pipeline/dbt/macros/iceberg.sql`):
+   - It writes `lake.staging.<model>` or `lake.marts.<model>`, with JSON as text and geometries as WKB, in a format 2 table every engine reads.
+   - It creates a DuckDB view of the model's name, in `build/lakehouse.duckdb`, that casts them back. `ref()` and the tests read that view, so the models are the same SQL as locally.
+   - Each mart is also written to `graph/<mart>.parquet`, as the `external` materialization writes it.
+4. **Write the manifest**, with `"target": "lakehouse"` and the raw tables' snapshots.
+
+The artifact is the same either way. On 2026-11-28, every mart had the same column types and rows from both targets, from the command line and from Dagster. A lakehouse build took about 35 s, against 23 s locally. Staging and marts keep one snapshot each; their history is the raw snapshots the manifest names.
+
+Two models depended on row order, which the lakehouse changed, and now take an explicit one: `profile_areas`' `st_union_agg` and its `arg_max` of the Wikidata item.
+
+**Trino** (`deploy/compose/lakehouse.sh trino`, then `lakehouse.sh sql '<query>'`) is a third engine on the same tables. It runs one at a time with Spark.
 
 ## Comparison with history
 
@@ -456,7 +475,7 @@ The same steps are Dagster assets ([Dagster](technologies/dagster.md)). `assets.
 | `graph_facts`, `graph_nodes`, `source_occurrences`, `profile_areas`, `profile_occurrences`, `profile_sources`, `history_codings`, `reference_checks`, `curation_queue` | marts | dbt marts, written as Parquet | Their tests above |
 | `graph_manifest` | marts | Publish (`write_manifest`) | None |
 | `backtest` | marts | The comparison with history (`write_backtest` in `history.py`), after the manifest | None |
-| `lakehouse/raw` | lakehouse | Publish the raw tables to Iceberg (`publish_build` in `lakehouse.py`), after the manifest. Defined only once `deploy/compose/.env` exists, so `--assets '*'` works without the lakehouse | None |
+| `lakehouse/raw` | lakehouse | Publish the raw tables to Iceberg (`publish_build` in `lakehouse.py`), after the manifest. Defined only once `deploy/compose/.env` exists, so `--assets '*'` works without the lakehouse, and not on the lakehouse target, where the raw step publishes them | None |
 
 **The agent job.** `agent_curation` is a job, not an asset, so "Materialize all" never starts it. Its one op, `curate`, takes its task, size and settings as run config (`task`, `items`, `names`, `evaluate`, `find_only`, the two models and their efforts, the usage thresholds, `pull_request`, `base`) and the `downloads` resource for the gate's downloads. See [Agent curation](#agent-curation). `agent_recheck`, also a job and only started by hand, checks merged agent facts again; see [Withdrawing and re-checking](#withdrawing-and-re-checking).
 
@@ -610,6 +629,8 @@ The built graph has the curated graph's documents in the same order, except that
 | `deploy/compose/compose.yaml`, `lakehouse.sh` | The lakehouse's services, and the script that starts, reports on, stops and resets them. |
 | `deploy/compose/.env` | The lakehouse's keys: Postgres, Polaris's root, `pipeline` and `reader` principals, and the three S3 identities. Written by `lakehouse.sh up`; ignored by git. |
 | `build/lakehouse.json` | The Iceberg snapshot of each raw table published, with the fingerprint of the build it came from. |
+| `build/lakehouse.duckdb` | On the lakehouse target, dbt's DuckDB views over the Iceberg tables, which give them their types back. |
+| `pipeline/dbt/macros/iceberg.sql` | The lakehouse target's materialization, `iceberg_table`, and its schema names. |
 | `.github/ISSUE_TEMPLATE/report.yml` | The report form the app's links open. |
 | `pipeline/src/capabilities_pipeline/agents/prompts/`, `evaluation/` | The agents' prompts, and the evaluation set. |
 
@@ -659,6 +680,9 @@ uv run capabilities lakehouse publish          # the last build's raw tables to 
 uv run capabilities lakehouse status           # its tables: rows, snapshots, last written
 deploy/compose/lakehouse.sh spark              # Spark Connect too (one engine at a time on 8 GB)
 uv run capabilities lakehouse check --spark    # DuckDB and Spark count every table; Spark writes one DuckDB reads
+uv run capabilities build --lakehouse          # staging and marts as Iceberg tables too, writing the same artifact
+cd pipeline && CAPABILITIES_DBT_TARGET=lakehouse uv run dg launch --assets 'group:raw or group:staging or group:marts'   # the same, in Dagster
+deploy/compose/lakehouse.sh trino              # Trino instead of Spark; then lakehouse.sh sql 'select ...'
 deploy/compose/lakehouse.sh down               # stop it, keeping the data (reset deletes it)
 ```
 
@@ -682,6 +706,6 @@ duckdb.sql("select id, layer, value, curated_value, disagrees from 'build/graph/
 | M2 | Done: every cited work looked up in OpenAlex and Crossref, and every cited link checked (`upstream/reference_candidates`); the `reference_checks` mart; the reading queue (`unread_reference`) ([ADR 0047](../adr/0047-check-citations-against-openalex-and-crossref.md)). |
 | M3 | Slice 3a: the agent curation job on ore candidates, its mechanical checks, gate, draft pull requests and append-only audit log, on a Claude subscription ([ADR 0048](../adr/0048-run-agents-through-claude-code-on-a-claude-subscription.md)). Slice 3b: agent runs take a task, and the second quotes sources for routes whose references are all unverified ([ADR 0049](../adr/0049-have-agents-quote-sources-for-unverified-routes.md)). Slice 3c: readers' reports as GitHub issues, queued first; withdrawing agents' facts into `data/withdrawals.csv`; re-checking merged facts by run, prompt or model, only when an admin starts it ([ADR 0050](../adr/0050-report-withdraw-and-recheck-agent-facts.md)). |
 | M4 | Slice 4a: Pleiades' time periods (`upstream/pleiades_periods`), the year each occurrence was worked by and where it came from, and curated working dates in `data/dates/` ([ADR 0051](../adr/0051-write-dates-as-signed-years-and-date-workings-from-periods-and-curated-dates.md)). Slice 4b: Cliopatria's borders (`upstream/cliopatria_polities`), profiles with a place and years, `profile_areas`, `profile_occurrences` and `profile_sources`, and `date_unknown` in the queue ([ADR 0052](../adr/0052-give-profiles-a-cliopatria-place-and-years-and-find-their-sources-on-the-map.md)). Slice 4c: Seshat's codings (`upstream/seshat_codings`) and its crosswalk, generated profiles, `history_codings`, and the comparison with history (`backtest`, `history_gap` in the queue) ([ADR 0053](../adr/0053-compare-the-graph-with-seshats-codings-of-polities-in-the-build-only.md)). |
-| M5 | Slice 5a: the local lakehouse (SeaweedFS, Postgres, Polaris and Spark Connect in Docker Compose), its principals and roles, the raw tables published to Iceberg after each build with their snapshots in the manifest, and DuckDB and Spark reading the same tables ([ADR 0054](../adr/0054-run-a-local-lakehouse-on-seaweedfs-polaris-and-postgres-in-docker-compose.md)). Next: 5b tries dbt on DuckDB, Spark and Trino against Iceberg, and moves staging and marts there; 5c mirrors the audit log, maintains the tables (compaction, snapshot expiry), and rebuilds from nothing. The build still exports this artifact for the app. |
+| M5 | Slice 5a: the local lakehouse (SeaweedFS, Postgres, Polaris and Spark Connect in Docker Compose), its principals and roles, the raw tables published to Iceberg after each build with their snapshots in the manifest, and DuckDB and Spark reading the same tables ([ADR 0054](../adr/0054-run-a-local-lakehouse-on-seaweedfs-polaris-and-postgres-in-docker-compose.md)). Slice 5b: dbt tried on DuckDB, Spark and Trino against Iceberg, and run on DuckDB with a materialization of our own; staging and marts on Iceberg with `build --lakehouse`, writing the same artifact; Trino as a third engine ([ADR 0055](../adr/0055-run-dbt-on-duckdb-against-iceberg-with-a-materialization-of-our-own.md)). Next: 5c mirrors the audit log, maintains the tables (compaction, snapshot expiry), and rebuilds from nothing. The build still exports this artifact for the app. |
 
 Each change updates this page in the same pull request ([ADR 0039](../adr/0039-keep-architecture-docs-and-diagrams-current.md)).

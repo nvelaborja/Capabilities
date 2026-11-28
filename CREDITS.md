@@ -110,6 +110,7 @@ Direct dependencies. Each brings its own dependencies, all under permissive lice
 | [SeaweedFS](https://github.com/seaweedfs/seaweedfs) (`chrislusf/seaweedfs` 4.55) | The lakehouse's S3 storage (ADR 0054) | Apache-2.0 |
 | [PostgreSQL](https://www.postgresql.org/) (`postgres` 17.10) | Polaris's entities (ADR 0054) | PostgreSQL License |
 | [Apache Spark](https://spark.apache.org/) (`apache/spark` 4.1.4) and [Apache Iceberg](https://iceberg.apache.org/)'s Spark runtime and AWS bundle (1.12.0) | The lakehouse's second engine, through Spark Connect (ADR 0054) | Apache-2.0 |
+| [Trino](https://trino.io/) (`trinodb/trino` 484) | The lakehouse's third engine (ADR 0055) | Apache-2.0 |
 | [Docker Compose](https://github.com/docker/compose) and [gum](https://github.com/charmbracelet/gum) | Running the lakehouse locally, and its script (ADR 0054) | Apache-2.0, MIT |
 | [pytest](https://pytest.org/), [uv](https://docs.astral.sh/uv/) | Testing and packaging | MIT, MIT or Apache-2.0 |
 
