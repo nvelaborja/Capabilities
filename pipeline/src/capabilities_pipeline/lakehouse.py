@@ -22,7 +22,6 @@ import requests
 from pyiceberg.catalog import Catalog, load_catalog
 from pyiceberg.exceptions import CommitFailedException, NoSuchTableError, RESTError, ValidationError
 
-from .lakehouse_history import HistoryError  # noqa: F401  (the command line reports it)
 from .lakehouse_manifest import CATALOG, RAW, compose_dir, record_in_manifest, write_snapshots
 
 REALM = "capabilities"

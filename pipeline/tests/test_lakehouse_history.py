@@ -9,7 +9,7 @@ from capabilities_pipeline.agents.audit import AUDIT_FILE, AuditLog
 from capabilities_pipeline.lakehouse import publish_raw
 from capabilities_pipeline.lakehouse_audit import publish_audit
 from capabilities_pipeline.lakehouse_history import HistoryError, builds, diff, find_build, snapshot_at
-from capabilities_pipeline.lakehouse_maintenance import expired_snapshots, literal
+from capabilities_pipeline.lakehouse_maintenance import expire_sql, expired_snapshots, literal
 
 
 @pytest.fixture
@@ -119,6 +119,12 @@ class TestMaintenance:
         loads = catalog.load_table("raw.loads")
         expired = expired_snapshots(loads, "audit", [], 2)
         assert len(loads.snapshots()) - len(expired) == 2
+
+    def test_expiring_names_the_snapshots_and_turns_off_expiry_by_age(self):
+        # Iceberg would also expire, by default, every snapshot older than five days but the newest, kept builds' too.
+        assert expire_sql("raw.deposits", [1, 2]) == (
+            "call lake.system.expire_snapshots(table => 'raw.deposits', older_than => TIMESTAMP '1970-01-01 00:00:00', "
+            "snapshot_ids => array(1, 2))")
 
     @pytest.mark.parametrize("value, written", [
         (True, "true"), (3, "3"), ([1, 2], "array(1, 2)"),

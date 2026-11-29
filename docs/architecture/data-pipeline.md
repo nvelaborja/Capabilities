@@ -461,7 +461,7 @@ These are described in [ADR 0056](../adr/0056-keep-the-lakehouse-history-the-aud
 
 | Procedure | On | Does |
 |---|---|---|
-| `expire_snapshots` | raw, audit | Forgets snapshots and deletes the files only they used. A raw table keeps the snapshot it was in at each of the last N builds (default 10) and its current one; an audit table keeps its last N. |
+| `expire_snapshots` | raw, audit | Forgets snapshots and deletes the files only they used. A raw table keeps the snapshot it was in at each of the last N builds (default 10) and its current one; an audit table keeps its last N. Snapshots are expired by id, with expiry by age turned off (`older_than` the epoch), which Iceberg would otherwise also apply (5 days). A lakehouse from before snapshots named their builds has no builds to keep: each raw table keeps only its current snapshot. |
 | `rewrite_data_files`, `rewrite_manifests` | raw, audit | Compacts small files. |
 | `remove_orphan_files` | every table | Deletes files older than 24 hours that no snapshot uses (Iceberg's own limit), listed through the table's S3 client (`prefix_listing`). |
 

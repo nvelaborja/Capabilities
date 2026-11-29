@@ -67,6 +67,8 @@ What was left:
 - `maintain` took about a minute over 50 tables. With three builds kept, `raw.loads` went from 8 snapshots to 3, and 11 files were deleted.
 - `diff` reported a crosswalk column added for a trial: the same 7 rows, plus `trial`. When the column was taken out again, it reported the rows as changed, since the table keeps the column, now empty.
 - Builds older than the ones kept are forgotten by `builds` and `diff`. They can still be rebuilt from the cold backups in git.
+- Iceberg's `expire_snapshots` also expires, by default, every snapshot older than the table's maximum age (5 days) except the newest, besides the ones named. Tried on a table with that age set to 1 ms: expiring one snapshot by id removed three of four. So `maintain` passes `older_than` as the epoch, and only the named snapshots go.
+- A lakehouse from before snapshots named their builds has no builds to keep, so `maintain` keeps only each raw table's current snapshot.
 - Orphans younger than a day stay until a later run. Locally there is no concurrent writer, but the guard is Iceberg's and we keep it.
 - Maintenance needs Spark's 1.5 GB, so it isn't part of a build.
 - The audit copy holds prompts and answers, as the DuckDB file does. It stays on this machine. The reader principal can read it, like every table.

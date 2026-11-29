@@ -188,6 +188,8 @@ configs:
     content: |
       spark.jars.ivy                              /opt/spark/work-dir/ivy
       spark.driver.memory                         1g
+      # Timestamps given to Iceberg's procedures (lakehouse maintain) are UTC; so is the session, not the image's default.
+      spark.sql.session.timeZone                  UTC
       spark.sql.extensions                        org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions
       spark.sql.defaultCatalog                    lake
       spark.sql.catalog.lake                      org.apache.iceberg.spark.SparkCatalog

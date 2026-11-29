@@ -62,6 +62,7 @@ docker compose -f deploy/compose/compose.yaml logs polaris   # one service's log
 - **Docker Desktop or Colima.** Either provides the `docker` command and the Linux VM. Docker Desktop is free for personal use under Docker's subscription terms; Colima (MIT) is a command-line alternative. `docker context ls` shows which one `docker` talks to.
 - **Keep one VM running.** Two (Docker Desktop and Colima both started) take twice the memory.
 - **`gum spin` runs a program, not a shell function**, so the script keeps the Compose command in an array.
+- **A changed config isn't picked up by `up`.** Compose recreates a container when its own settings change, not when an inline config it mounts does: `docker compose -f deploy/compose/compose.yaml --profile spark up -d --force-recreate spark`.
 - **Changing keys needs a reset.** Postgres and Polaris keep the first keys in their volumes.
 
 ## Further reading

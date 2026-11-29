@@ -272,6 +272,7 @@ def build_on_lakehouse(root: Path, build_dir: Path) -> dict:
 def cmd_lakehouse(args, root: Path) -> int:
     try:
         from capabilities_pipeline import lakehouse
+        from capabilities_pipeline.lakehouse_history import HistoryError
     except ImportError as exc:  # the core package can be installed alone
         raise LoadError("The lakehouse needs the pipeline package. Run `uv sync` in the repository.") from exc
     try:
@@ -302,7 +303,7 @@ def cmd_lakehouse(args, root: Path) -> int:
             print_maintenance(lakehouse.run_maintenance(root, args.keep))
         else:
             print_lakehouse(lakehouse.status(root))
-    except (lakehouse.LakehouseError, lakehouse.HistoryError) as exc:
+    except (lakehouse.LakehouseError, HistoryError) as exc:
         raise UsageError(str(exc)) from exc
     except OSError as exc:  # requests' and PyArrow's connection errors
         raise UsageError(f"The lakehouse isn't reachable ({exc}). Is it running? deploy/compose/lakehouse.sh up") from exc

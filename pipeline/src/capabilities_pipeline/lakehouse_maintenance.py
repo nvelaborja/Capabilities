@@ -68,10 +68,15 @@ def expired_snapshots(table, namespace: str, kept_builds: list, keep: int) -> li
     return [snapshot.snapshot_id for snapshot in snapshots if snapshot.snapshot_id not in kept]
 
 
+# Iceberg also expires, by default, every snapshot older than the table's maximum age (5 days) but the newest, besides
+# the ones named: that would forget the snapshots kept for older builds. Nothing is older than the epoch.
+NO_AGE_LIMIT = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+
 def expire(session, table: str, snapshot_ids: list[int]) -> dict:
     if not snapshot_ids:
         return {"files_deleted": 0}
-    expired = call(session, "expire_snapshots", table, snapshot_ids=snapshot_ids)[0]
+    expired = run(session, expire_sql(table, snapshot_ids))[0]
     return {"files_deleted": sum(value for key, value in expired.asDict().items() if key.startswith("deleted_"))}
 
 
@@ -90,10 +95,23 @@ def remove_orphans(session, table: str, older_than: datetime) -> int:
     return len(call(session, "remove_orphan_files", table, older_than=older_than, prefix_listing=True))
 
 
+def expire_sql(table: str, snapshot_ids: list[int]) -> str:
+    """Expire exactly these snapshots, and none for their age."""
+    return procedure_sql("expire_snapshots", table, older_than=NO_AGE_LIMIT, snapshot_ids=snapshot_ids)
+
+
 def call(session, procedure: str, table: str, **arguments):
+    return run(session, procedure_sql(procedure, table, **arguments))
+
+
+def run(session, sql: str):
+    return session.sql(sql).collect()
+
+
+def procedure_sql(procedure: str, table: str, **arguments) -> str:
     """CALL lake.system.<procedure>(table => ..., ...). Spark takes only literals as arguments, not expressions."""
     rendered = [f"table => '{table}'"] + [f"{key} => {literal(value)}" for key, value in arguments.items()]
-    return session.sql(f"call {SPARK_CATALOG}.system.{procedure}({', '.join(rendered)})").collect()
+    return f"call {SPARK_CATALOG}.system.{procedure}({', '.join(rendered)})"
 
 
 def literal(value) -> str:

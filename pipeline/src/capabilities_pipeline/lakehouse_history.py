@@ -69,8 +69,9 @@ def find_build(history: list[Build], name: str) -> Build:
 def snapshot_at(table: Table, build: Build) -> int | None:
     """The table's snapshot as that build left it: the latest one written by that build or an earlier one. Builds are
     named by when they loaded their inputs, so they sort in the order they ran."""
-    # A snapshot from before snapshots named their build sorts first (""): it is the table as it was before them.
-    written = [(tags_of(snapshot).get(BUILD, ""), snapshot.timestamp_ms, snapshot.snapshot_id)
+    # A snapshot from before snapshots named their build sorts first (""): it is the table as it was before them. Within
+    # a build, the last by sequence number, which only grows: an overwrite's delete and append can share a millisecond.
+    written = [(tags_of(snapshot).get(BUILD, ""), snapshot.sequence_number or 0, snapshot.snapshot_id)
                for snapshot in table.snapshots()]
     earlier = [snapshot for snapshot in written if snapshot[0] <= build.id]
     return max(earlier)[2] if earlier else None
