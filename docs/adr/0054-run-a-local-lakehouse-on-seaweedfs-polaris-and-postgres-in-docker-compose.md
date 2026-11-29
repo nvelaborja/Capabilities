@@ -42,7 +42,7 @@ Every port is bound to 127.0.0.1, and every service has a memory limit. `deploy/
 - the catalog `capabilities` on `s3://lakehouse/capabilities`, with namespaces `raw`, `staging` and `marts`;
 - two principals, each with a principal role and a catalog role of its own name:
   - `pipeline` has `CATALOG_MANAGE_CONTENT`;
-  - `reader` may list namespaces and tables and read their properties and data.
+  - `reader` may list namespaces, tables and views, and read their properties and the tables' data. Views are listed because Trino lists them with the tables ([0055](0055-run-dbt-on-duckdb-against-iceberg-with-a-materialization-of-our-own.md)).
 
   Each principal's credentials are reset to its secret in `.env`, so they are never lost.
 

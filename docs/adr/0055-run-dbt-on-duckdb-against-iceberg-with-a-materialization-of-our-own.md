@@ -62,7 +62,7 @@ The models are written in DuckDB's SQL. They use list lambdas, `qualify`, `selec
 - `st_union_agg` puts the union's vertices in the order its parts arrive. It now takes them in a fixed order.
 - `arg_max(wikidata, row_to_year)` had ties when two of a polity's rows end in the same year. They are now broken by name and then by item.
 
-**Trino stays as a third engine**, in the Compose profile `trino` (`lakehouse.sh trino`, `lakehouse.sh sql '<query>'`). It reads the same tables, as the pipeline.
+**Trino stays as a third engine**, in the Compose profile `trino` (`lakehouse.sh trino`, `lakehouse.sh sql '<query>'`). It only queries, so it connects as the read-only `reader`, with the reader's S3 key: Polaris refuses its writes and drops. Since Trino lists views with the tables, the reader may list views too ([0054](0054-run-a-local-lakehouse-on-seaweedfs-polaris-and-postgres-in-docker-compose.md)).
 
 ## Consequences
 
