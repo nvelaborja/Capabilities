@@ -91,6 +91,12 @@ class AgentRunConfig(Config):
     find_only: bool = False  # find the items and passages, ask no model: what a run would offer, for none of the plan
 
 
+class MaintenanceConfig(Config):
+    """How much of the lakehouse's history to keep (lakehouse_maintenance.py, ADR 0056)."""
+
+    keep: int = 10  # builds: each raw table keeps the snapshot it was in at each, each audit table that many snapshots
+
+
 class RecheckConfig(Config):
     """Which merged agent facts to check again, and how (ADR 0050). Launched by hand, by an admin:
 
@@ -415,13 +421,45 @@ def definitions(root: Path, build_dir: Path, lakehouse: bool | None = None, targ
     def agent_recheck():
         recheck()
 
+    @asset(
+        key=AssetKey(["lakehouse", "audit"]),
+        group_name="lakehouse",
+        description="The agents' audit log in the lakehouse (ADR 0056): an append-only copy of audit/agents.duckdb, the "
+        "rows of every run that has ended since the last copy, one snapshot each time. The DuckDB file stays the record.",
+    )
+    def lakehouse_audit() -> MaterializeResult:
+        from .lakehouse import publish_audit_log
+
+        added = publish_audit_log(root)
+        return MaterializeResult(metadata={"rows_added": sum(added.values()), **added})
+
+    @op(description="Iceberg's maintenance through Spark Connect (lakehouse.sh spark first): expires old snapshots, "
+        "keeping the last builds, compacts small files, and removes orphan files older than a day (ADR 0056).")
+    def maintain_lakehouse(context: OpExecutionContext, config: MaintenanceConfig) -> list:
+        from .lakehouse import run_maintenance
+
+        results = run_maintenance(root, config.keep)
+        context.add_output_metadata({
+            "tables": len(results),
+            "files_deleted": sum(result.get("files_deleted", 0) for result in results),
+            "orphans_removed": sum(result["orphans_removed"] for result in results),
+            "data_files_compacted": sum(result.get("data_files_rewritten", 0) for result in results),
+        })
+        return results
+
+    @job(description="Started by hand only: Iceberg's table maintenance on the local lakehouse (ADR 0056).")
+    def lakehouse_maintenance():
+        maintain_lakehouse()
+
+    with_lakehouse = lakehouse_set_up(root) if lakehouse is None else lakehouse
     return Definitions(
         assets=[mrds_snapshot, wikidata_snapshot, wikidata_items_snapshot, pleiades_snapshot, pleiades_periods_snapshot,
                 cliopatria_snapshot, seshat_snapshot, reference_candidates_snapshot, github_reports_snapshot, raw_tables,
                 graph_models, graph_manifest, backtest]
         # Only once the lakehouse has been set up on this machine, so `dg launch --assets '*'` works without it.
         # On the lakehouse target, the raw step publishes them itself.
-        + ([lakehouse_raw] if target == LOCAL and (lakehouse_set_up(root) if lakehouse is None else lakehouse) else []),
-        jobs=[agent_curation, agent_recheck],
+        + ([lakehouse_raw] if target == LOCAL and with_lakehouse else [])
+        + ([lakehouse_audit] if with_lakehouse else []),
+        jobs=[agent_curation, agent_recheck] + ([lakehouse_maintenance] if with_lakehouse else []),
         resources={"dbt": DbtCliResource(project_dir=project, target=target), "downloads": UpstreamDownloads()},
     )

@@ -34,6 +34,9 @@ The build's raw tables are copied into Iceberg after each build, when the local 
 - **Schema evolution happens on its own.** If an upstream dataset grows a column, the next publish adds it to the table's schema (PyIceberg's `union_by_name`) before writing. Old snapshots still read.
 - **Written with PyIceberg**, the Python implementation: no JVM, and the tests run it against its SQL catalog (SQLite and local files) with no server.
 - **Staging and marts too**, with `capabilities build --lakehouse` ([ADR 0055](../../adr/0055-run-dbt-on-duckdb-against-iceberg-with-a-materialization-of-our-own.md)): dbt on DuckDB writes each model as an Iceberg table, JSON as text and geometries as WKB, and recreates it each build. Unlike the raw tables, they keep no history of their own: their history is the raw snapshots the manifest names.
+- **The agents' audit log** has an append-only copy in the `audit` namespace: each copy appends the runs that ended since the last ([ADR 0056](../../adr/0056-keep-the-lakehouse-history-the-audit-log-and-its-upkeep.md)).
+- **Time travel by build.** Each raw snapshot names the build that wrote it (`capabilities.build`). `capabilities lakehouse builds` lists them and `lakehouse diff previous latest` compares the raw tables at two builds: rows added and removed, columns added and removed.
+- **Maintenance** by hand, through Spark: `capabilities lakehouse maintain` expires snapshots (keeping those of the last 10 builds), compacts small files, and removes orphans older than a day.
 - **Read by three engines.** DuckDB's Iceberg extension, Spark and Trino read the same tables through Polaris (`capabilities lakehouse check --spark`, `lakehouse.sh sql`).
 
 ## Where it lives
@@ -71,6 +74,9 @@ old = table.scan(snapshot_id=table.snapshots()[0].snapshot_id).to_arrow()   # ti
 - **Overwrite, not append.** A raw table holds one build's input, so a changed table is overwritten; its history is in its snapshots.
 - **Format 3 geometry doesn't travel yet.** DuckDB writes it and Trino reads it, but Spark 4.1 rejects DuckDB's coordinate reference system and PyIceberg 0.12 can't load the table (November 2026). So geometries are stored as WKB in format 2 tables.
 - **DuckDB deletes with position-delete files**, keeping old data files live; and its `DROP TABLE` doesn't purge. So the build recreates models rather than replacing their rows, and purges them through the catalog first.
+- **PyIceberg's `expire_snapshots` forgets snapshots but deletes no files**, and PyIceberg 0.12 has no compaction or orphan removal; Spark's procedures do all of it.
+- **An overwrite is two snapshots** in PyIceberg (a delete, then an append), so counting snapshots doesn't count builds: maintenance keeps snapshots by build instead.
+- **A column a dataset stops publishing stays in the table**, empty from then on, so older snapshots still read; dropping it is a deliberate change.
 - **Partitioning is left for later.** The largest raw table, MRDS, is 304,632 rows: small enough that partitioning wouldn't pay yet.
 
 ## Further reading

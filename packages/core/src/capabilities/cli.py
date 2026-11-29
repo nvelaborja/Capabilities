@@ -121,6 +121,20 @@ def build_parser() -> argparse.ArgumentParser:
     actions.add_parser("setup", help="Create the bucket, catalog, namespaces, principals and roles, where missing.")
     actions.add_parser("status", help="The lakehouse's tables: rows, snapshots, and when each was last written.")
     actions.add_parser("publish", help="Write the last build's raw tables to the lakehouse, a snapshot per changed table.")
+    actions.add_parser("audit", help="Copy the agents' audit log into the lakehouse: the runs that ended since last time.")
+    actions.add_parser("builds", help="The builds whose raw tables the lakehouse remembers, oldest first.")
+    diff = actions.add_parser("diff", help="What changed in the raw tables between two builds (time travel).")
+    diff.add_argument("before", help="A build: its fingerprint or the start of it, or `previous`.")
+    diff.add_argument("after", help="Another build, or `latest`.")
+    diff.add_argument("--table", action="append", help="Only this raw table (repeat for more), e.g. mrds_deposits.")
+    diff.add_argument("--examples", type=int, default=3, help="Rows added and removed to show per table (default 3).")
+    maintain = actions.add_parser("maintain", help="Expire old snapshots, compact files and remove orphans, through "
+                                  "Spark Connect (deploy/compose/lakehouse.sh spark).")
+    maintain.add_argument("--keep", type=int, default=10, help="Builds of history to keep (default 10): each raw table "
+                          "keeps the snapshot it was in at each, and each audit table its last that many snapshots.")
+    verify = actions.add_parser("verify", help="M5's done-when check: build locally and on the lakehouse, compare every "
+                                "mart, copy the audit log, and count every table with each engine (ADR 0056).")
+    verify.add_argument("--spark", action="store_true", help="Count with Spark too (deploy/compose/lakehouse.sh spark).")
     check = actions.add_parser("check", help="Count each table with DuckDB (as the read-only principal), and with Spark.")
     check.add_argument("--spark", action="store_true", help="Also through Spark Connect (deploy/compose/lakehouse.sh "
                        "spark): Spark counts each table, then writes one that DuckDB reads.")
@@ -258,6 +272,7 @@ def build_on_lakehouse(root: Path, build_dir: Path) -> dict:
 def cmd_lakehouse(args, root: Path) -> int:
     try:
         from capabilities_pipeline import lakehouse
+        from capabilities_pipeline.lakehouse_history import HistoryError
     except ImportError as exc:  # the core package can be installed alone
         raise LoadError("The lakehouse needs the pipeline package. Run `uv sync` in the repository.") from exc
     try:
@@ -272,9 +287,23 @@ def cmd_lakehouse(args, root: Path) -> int:
                   + (f" ({', '.join(written)})." if written else "."))
         elif args.action == "check":
             return print_check(lakehouse.check_engines(root, spark=args.spark))
+        elif args.action == "audit":
+            added = lakehouse.publish_audit_log(root)
+            print("Copied the audit log: " + ", ".join(f"{rows} rows to audit.{table}" for table, rows in added.items())
+                  + "." if added else "The audit log has no ended runs that aren't in the lakehouse already.")
+        elif args.action == "builds":
+            print_builds(lakehouse.build_history(root))
+        elif args.action == "diff":
+            print_diff(lakehouse.diff_builds(root, args.before, args.after, args.table, args.examples))
+        elif args.action == "verify":
+            from capabilities_pipeline.lakehouse_verify import verify
+
+            return print_verify(verify(root, build_dir_for(root, args.build_dir), spark=args.spark))
+        elif args.action == "maintain":
+            print_maintenance(lakehouse.run_maintenance(root, args.keep))
         else:
             print_lakehouse(lakehouse.status(root))
-    except lakehouse.LakehouseError as exc:
+    except (lakehouse.LakehouseError, HistoryError) as exc:
         raise UsageError(str(exc)) from exc
     except OSError as exc:  # requests' and PyArrow's connection errors
         raise UsageError(f"The lakehouse isn't reachable ({exc}). Is it running? deploy/compose/lakehouse.sh up") from exc
@@ -301,6 +330,60 @@ def print_lakehouse(tables: list[dict]) -> None:
         when = ("last written " + datetime.fromtimestamp(table["written_at"] / 1000, timezone.utc).strftime(
             "%Y-%m-%d %H:%M UTC") if table["written_at"] else "empty, never written")
         print(f"  {table['table']:32} {table['rows']:>9,} rows  {table['snapshots']:>3} snapshots  {when}")
+
+
+def print_builds(history: list) -> None:
+    if not history:
+        print("The lakehouse remembers no builds yet: `capabilities lakehouse publish` after a build.")
+    for build in history:
+        print(f"  {build.fingerprint[:12]}  loaded {build.id[:19].replace('T', ' ')} UTC")
+
+
+def print_diff(result: dict) -> None:
+    before, after = result["before"], result["after"]
+    print(f"From build {before.fingerprint[:12]} ({before.id[:16].replace('T', ' ')}) "
+          f"to {after.fingerprint[:12]} ({after.id[:16].replace('T', ' ')}):")
+    if not result["tables"]:
+        print("  No raw table changed.")
+    for table in result["tables"]:
+        print(f"  {table['table']}: {table['rows_before']:,} → {table['rows_after']:,} rows, "
+              f"{table['added']:,} added, {table['removed']:,} removed")
+        for kind in ("columns_added", "columns_removed"):
+            if table[kind]:
+                print(f"    {kind.replace('_', ' ')}: {', '.join(table[kind])}")
+        for sign, rows in (("+", table["added_examples"]), ("-", table["removed_examples"])):
+            for row in rows:
+                print(f"    {sign} {', '.join('' if value is None else str(value) for value in row)[:150]}")
+
+
+def print_maintenance(results: list[dict]) -> None:
+    for table in results:
+        detail = (f"snapshots {table['snapshots_before']} → {table['snapshots_after']}, "
+                  f"{table.get('files_deleted', 0)} files deleted, "
+                  f"{table.get('data_files_rewritten', 0)} data files compacted into {table.get('data_files_added', 0)}, "
+                  f"{table['orphans_removed']} orphans removed")
+        print(f"  {table['table']:36} {detail}")
+
+
+def print_verify(result: dict) -> int:
+    """The marts compared, the audit log copied and the engines checked; 1 if anything differs."""
+    print(f"Built {result['fingerprint'][:12]} locally and on the lakehouse. The marts:")
+    different = 0
+    for mart in result["marts"]:
+        different += not mart["same"]
+        detail = mart.get("problem") or (f"{mart['rows']:,} rows, the same columns and rows" if mart["same"] else
+                                         f"{mart['rows']:,} rows; columns {'same' if mart['same_columns'] else 'differ'}, "
+                                         f"{mart.get('only_expected', '?')} rows only local, "
+                                         f"{mart.get('only_actual', '?')} only on the lakehouse")
+        print(f"  {'✓' if mart['same'] else '✗'} {mart['file']:30} {detail}")
+    audit = result["audit"]
+    print("The audit log: " + (", ".join(f"{rows} rows to audit.{table}" for table, rows in audit.items())
+                               if audit else "nothing new to copy") + ".")
+    print("The engines:")
+    disagree = print_check(result["engines"])
+    ok = not different and not disagree
+    print("M5 holds: the same graph either way, and every engine reads the same tables." if ok else "Something differs.")
+    return 0 if ok else 1
 
 
 def print_check(result: dict) -> int:

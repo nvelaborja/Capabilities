@@ -288,7 +288,8 @@ SESHAT_PAGE = 100
 class SeshatCodings(Dataset):
     """Seshat's codings of the variables `data/crosswalks/seshat_variables.csv` names, from its public API (ADR 0053):
     one row per coding, with its polity and the polity's years, the years it covers if fewer, its value, Seshat's tag
-    (TRS confident, SSP suspected, IFR inferred, UND undecided), and its description, which holds Seshat's references.
+    (TRS confident, SSP suspected, IFR inferred, UND undecided), its description, which holds Seshat's references, and its
+    comment, when it has one.
     `url` is the API's root. CC BY-SA 4.0: kept as published, and nothing derived from it enters data/."""
 
     pause_s: float = 1.0  # between pages: Seshat is a research project's server, and nothing here is urgent
@@ -356,6 +357,7 @@ def seshat_row(variable: str, coding: dict) -> dict:
         "is_disputed": text(coding.get("is_disputed")),
         "is_uncertain": text(coding.get("is_uncertain")),
         "description": text(coding.get("description")),
+        "comment": text(coding.get("comment")),
     }
 
 
@@ -477,6 +479,8 @@ SESHAT = SeshatCodings(
     columns=(
         "variable", "record_id", "polity_id", "polity_name", "polity_long_name", "polity_start_year",
         "polity_end_year", "year_from", "year_to", "value", "tag", "is_disputed", "is_uncertain", "description",
+        # Taken from 2026-11-28: Seshat's own note on a coding, beside its description (ADR 0056's path for a new column).
+        "comment",
     ),
 )
 
@@ -678,6 +682,7 @@ def load_upstream(connection: duckdb.DuckDBPyConnection, root: Path, build_dir: 
         connection.execute(
             f"create or replace table {copy.dataset.table} as select * from read_parquet(?)", [str(copy.parquet)]
         )
+        add_missing_columns(connection, copy.dataset)
         snapshot = copy.snapshot
         connection.execute(
             "insert into raw.upstream_snapshots values (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -685,6 +690,17 @@ def load_upstream(connection: duckdb.DuckDBPyConnection, root: Path, build_dir: 
              snapshot["license"], copy.kind, snapshot.get("release")],
         )
     return {name: {**copy.snapshot, "copy": copy.kind} for name, copy in copies.items()}
+
+
+def add_missing_columns(connection: duckdb.DuckDBPyConnection, dataset: Dataset) -> None:
+    """The dataset's columns now, in its raw table, even from a copy taken before one was: a cold backup older than a
+    column we started to take has the column empty, so staging reads it either way (ADR 0056)."""
+    schema, table = dataset.table.split(".")
+    present = {name for (name,) in connection.execute(
+        "select column_name from duckdb_columns() where schema_name = ? and table_name = ?", [schema, table]).fetchall()}
+    for column in dataset.columns:
+        if column not in present:
+            connection.execute(f'alter table {dataset.table} add column "{column}" varchar')
 
 
 def back_up(dataset: Dataset, root: Path, build_dir: Path) -> dict | None:

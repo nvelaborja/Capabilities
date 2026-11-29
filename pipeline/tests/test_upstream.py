@@ -7,7 +7,7 @@ import pytest
 
 from capabilities.built import MANIFEST_FILE, OCCURRENCES_FILE, graph_dir, is_current
 from capabilities_pipeline.build import BuildError, build
-from capabilities_pipeline.upstream import MRDS, fetch
+from capabilities_pipeline.upstream import MRDS, SESHAT, add_missing_columns, fetch
 
 # Hopong (Burma), a hematite deposit in the sample; the tests remove its coordinates to check that a deposit that can't
 # be placed is left out.
@@ -174,6 +174,21 @@ class TestOccurrences:
 
 
 REPO_SNAPSHOTS = Path(__file__).resolve().parents[2] / "snapshots"
+
+
+class TestNewColumns:
+    def test_a_copy_older_than_a_column_loads_with_it_empty(self):
+        # given: Seshat's codings as a cold backup taken before `comment` was (ADR 0056)
+        connection = duckdb.connect()
+        connection.execute("create schema raw")
+        older = [column for column in SESHAT.columns if column != "comment"]
+        connection.execute(f"create table raw.seshat_codings as select {', '.join(f"'x' as {c}" for c in older)}")
+        # when: it is loaded
+        add_missing_columns(connection, SESHAT)
+        # then: the raw table has today's columns, the new one empty, so staging reads it from either copy
+        columns = [name for (name,) in connection.execute("select column_name from (describe raw.seshat_codings)").fetchall()]
+        assert columns == list(SESHAT.columns)
+        assert connection.execute("select comment from raw.seshat_codings").fetchall() == [(None,)]
 
 
 class TestEveryDatasetIsRequired:

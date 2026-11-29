@@ -8,6 +8,8 @@
 #   deploy/compose/lakehouse.sh sql 'select count(*) from marts.graph_nodes'   # a query in Trino
 #   deploy/compose/lakehouse.sh down     # stop everything, keeping the data
 #   deploy/compose/lakehouse.sh reset    # stop and delete the data (the build writes it again)
+#   deploy/compose/lakehouse.sh rebuild  # M5's done-when check from nothing: reset, up, Spark, then lakehouse verify
+#                                        (asks first; --yes doesn't)
 #
 # Needs Docker (Docker Desktop or Colima), gum, and uv.
 
@@ -108,6 +110,19 @@ reset() {
   ok "Deleted. The next build on the lakehouse writes every table again."
 }
 
+# From an empty lakehouse to the graph built on it, checked against a local build and by both engines (ADR 0056).
+rebuild() {
+  # --yes skips the question, for running it from a script.
+  [ "${1:-}" = "--yes" ] || gum confirm "Delete the lakehouse's data and rebuild everything from nothing?" || exit 0
+  local started=$SECONDS
+  "${COMPOSE[@]}" --profile spark --profile trino down -v
+  up
+  spark
+  title "Building locally and on the lakehouse, and comparing"
+  uv run --project "$ROOT" capabilities lakehouse verify --spark
+  ok "Rebuilt from nothing in $((SECONDS - started)) s."
+}
+
 main() {
   require_tools
   case "${1:-}" in
@@ -118,7 +133,8 @@ main() {
     status) status ;;
     down) down ;;
     reset) reset ;;
-    *) gum style "Usage: lakehouse.sh up | spark | trino | sql '<query>' | status | down | reset"; exit 2 ;;
+    rebuild) rebuild "${2:-}" ;;
+    *) gum style "Usage: lakehouse.sh up | spark | trino | sql '<query>' | status | down | reset | rebuild"; exit 2 ;;
   esac
 }
 

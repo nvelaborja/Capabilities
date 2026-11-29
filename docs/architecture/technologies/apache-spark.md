@@ -23,6 +23,7 @@ Spark is the second engine of the lakehouse: it proves that the tables are share
 - **Spark Connect in a container**: `apache/spark:4.1.4` with Iceberg 1.12.0, in [Compose](docker-compose.md)'s `spark` profile, started with `lakehouse.sh spark`. This machine needs no JDK; Python talks to it with `pyspark-client` 4.1.4.
 - **The catalog `lake`**, set as Spark's default, is Polaris's `capabilities` catalog, as the `pipeline` principal, with SeaweedFS at `http://seaweedfs:8333` inside Compose.
 - **`capabilities lakehouse check --spark`** counts every table in Spark and in DuckDB and compares both with the catalog. Then Spark writes `staging.engine_check`, DuckDB reads it, and Spark drops it.
+- **Iceberg's maintenance procedures** (`capabilities lakehouse maintain`, ADR 0056): `call lake.system.expire_snapshots(...)`, `rewrite_data_files`, `rewrite_manifests` and `remove_orphan_files`. The last lists files with `prefix_listing => true`, through Iceberg's S3 client, since this Spark image's Hadoop has no S3 file system.
 - **dbt-spark was tried** for the staging and mart models, through Spark Connect (its `session` method with `SPARK_REMOTE` set), and not chosen: its materializations work on Iceberg, but every model would be rewritten, and Spark 4.1 has five spatial functions, not the ones the marts use ([ADR 0055](../../adr/0055-run-dbt-on-duckdb-against-iceberg-with-a-materialization-of-our-own.md)). Spark reads the marts' geometries with `st_geomfromwkb` once `spark.sql.geospatial.enabled` is set.
 
 ## Where it lives
@@ -48,6 +49,7 @@ spark.sql("select snapshot_id, committed_at, operation from raw.mrds_deposits.sn
 - **A stopped server makes the client retry for many minutes.** So `spark_session` first checks that port 15002 answers, and stops at once if it doesn't.
 - **The catalog's settings are in `spark-defaults.conf`, not on the command line.** The start script logs its command line, and the catalog's credential is a secret.
 - **The healthcheck opens the port without sending anything.** Writing a byte to it makes Spark log a malformed gRPC request.
+- **Procedure arguments are literals**: `older_than => TIMESTAMP '2026-11-27 12:00:00'`, not `current_timestamp() - interval 1 day`. And `remove_orphan_files` refuses anything younger than 24 hours, since a write still going on may own it.
 - **The first start downloads Iceberg's jars** (from Maven Central); later starts use the volume's cache.
 - **Memory**: the driver gets 1 GB and the container 1.5 GB. On 8 GB, run Spark or Trino, not both.
 
