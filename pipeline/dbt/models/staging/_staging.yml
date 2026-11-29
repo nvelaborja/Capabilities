@@ -60,3 +60,5 @@ models:
           - accepted_values:
               arguments:
                 values: [present, absent, unknown, uncoded]
+      - name: comment
+        description: Seshat's note on the coding, when it has one; null otherwise, and for Seshat's placeholder EMPTY_COMMENT.

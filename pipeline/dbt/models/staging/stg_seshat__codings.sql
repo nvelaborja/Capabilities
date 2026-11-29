@@ -22,5 +22,8 @@ select
     tag,
     is_disputed = 'True' as is_disputed,
     is_uncertain = 'True' as is_uncertain,
-    description
+    description,
+    -- Seshat's note on the coding, when it has one. Empty in the CSV otherwise, and some codings say EMPTY_COMMENT,
+    -- Seshat's placeholder for none (5 of 1,820 on 2026-11-28).
+    nullif(nullif(comment, ''), 'EMPTY_COMMENT') as comment
 from codings
