@@ -1,6 +1,6 @@
 # 0056. Keep the lakehouse's history, the audit log in it, and its upkeep
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-11-28
 
 ## Context
@@ -46,7 +46,7 @@ What was left:
 1. A new upstream column fails the download.
 2. Taking it means adding it to the dataset's `columns` and to staging, then making a new cold backup.
 3. The next publish adds it to the raw table; older snapshots read it as empty.
-4. A build from an older backup without it writes the column empty, and the table keeps it.
+4. A copy taken before the column, such as an older cold backup, loads with it empty: the loader gives each raw table its dataset's current columns, so staging reads it either way, and the Iceberg table keeps it.
 5. A column is dropped from the table only on purpose.
 
 **M5's done-when check is a command:** `capabilities lakehouse verify [--spark]`. It does four things:
@@ -71,7 +71,7 @@ What was left:
 - Maintenance needs Spark's 1.5 GB, so it isn't part of a build.
 - The audit copy holds prompts and answers, as the DuckDB file does. It stays on this machine. The reader principal can read it, like every table.
 - A table dropped without purging and never recreated (a model removed, then built by a bare `dbt run`) leaves a folder no table owns. A lakehouse build purges every table in staging and marts first, so this only happens outside it.
-- A real upstream column wasn't taken in this slice. A candidate is Seshat's `comment`, which every coding has and the download drops. Taking it needs a fresh download and a new cold backup.
+- Seshat's `comment` took this path on 2026-11-28, with a fresh download and a new cold backup. 31 of 1,820 codings have one, and 5 of those are Seshat's placeholder `EMPTY_COMMENT`, which staging reads as none. So 26 codings carry a note. `lakehouse diff` showed the same 1,820 rows, with `comment` added. Building from the older backup, before the new one, needed the loader to add missing columns: dbt's staging asked for a column the old copy didn't have.
 
 ## Alternatives considered
 
