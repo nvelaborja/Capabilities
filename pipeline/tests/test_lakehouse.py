@@ -163,10 +163,15 @@ class TestDagster:
             monkeypatch.delenv(name, raising=False)
         from capabilities_pipeline.assets import definitions
 
-        with_lakehouse = definitions(repo_root, tmp_path / "build", lakehouse=True).resolve_asset_graph()
+        with_lakehouse_defs = definitions(repo_root, tmp_path / "build", lakehouse=True)
+        assert "lakehouse_maintenance" in [job.name for job in with_lakehouse_defs.jobs]
+        with_lakehouse = with_lakehouse_defs.resolve_asset_graph()
         assert with_lakehouse.get(LAKEHOUSE_RAW).parent_keys == {AssetKey("graph_manifest")}
-        without = definitions(repo_root, tmp_path / "build", lakehouse=False).resolve_asset_graph()
-        assert LAKEHOUSE_RAW not in without.get_all_asset_keys()
+        assert AssetKey(["lakehouse", "audit"]) in with_lakehouse.get_all_asset_keys()
+        without = definitions(repo_root, tmp_path / "build", lakehouse=False)
+        assert LAKEHOUSE_RAW not in without.resolve_asset_graph().get_all_asset_keys()
+        assert AssetKey(["lakehouse", "audit"]) not in without.resolve_asset_graph().get_all_asset_keys()
+        assert [job.name for job in without.jobs] == ["agent_curation", "agent_recheck"]
 
     def test_on_the_lakehouse_target_dbt_builds_there_and_the_raw_step_publishes(self, repo_root, tmp_path,
                                                                                  monkeypatch):

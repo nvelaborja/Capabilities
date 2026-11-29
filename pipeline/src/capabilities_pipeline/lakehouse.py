@@ -22,11 +22,12 @@ import requests
 from pyiceberg.catalog import Catalog, load_catalog
 from pyiceberg.exceptions import CommitFailedException, NoSuchTableError, RESTError, ValidationError
 
+from .lakehouse_history import HistoryError  # noqa: F401  (the command line reports it)
 from .lakehouse_manifest import CATALOG, RAW, compose_dir, record_in_manifest, write_snapshots
 
 REALM = "capabilities"
 BUCKET = "lakehouse"
-NAMESPACES = (RAW, "staging", "marts")
+NAMESPACES = (RAW, "staging", "marts", "audit")  # audit: the agents' audit log (lakehouse_audit.py, ADR 0056)
 POLARIS_URL = "http://127.0.0.1:8181"
 S3_URL = "http://127.0.0.1:8333"
 # What Polaris itself uses to reach SeaweedFS, inside the Compose network.
@@ -35,6 +36,8 @@ REGION = "us-east-1"  # SeaweedFS ignores it; the S3 clients need one
 # A snapshot property: the content of the table it wrote, so an unchanged table gets no new snapshot.
 CONTENT = "capabilities.content-sha256"
 FINGERPRINT = "capabilities.fingerprint"
+# Which build wrote it: the build's load time (raw.loads), unique where a fingerprint isn't (the same inputs built twice).
+BUILD = "capabilities.build"
 
 # Each principal's catalog role and privileges (ADR 0054). The pipeline writes; the reader only reads. Listing a
 # namespace's views too: Trino lists both when it shows tables (ADR 0055).
@@ -238,11 +241,18 @@ def publish_raw(connection: duckdb.DuckDBPyConnection, catalog: Catalog, fingerp
         catalog.create_namespace(RAW)
     # Iceberg's timestamps with a zone are UTC; DuckDB would hand Arrow the machine's zone.
     connection.execute("set TimeZone = 'UTC'")
+    build = build_id(connection)
     published = {}
     for name in raw_tables(connection):
         data = arrow_table(connection, name)
-        published[name] = publish(catalog, f"{RAW}.{name}", data, fingerprint)
+        published[name] = publish(catalog, f"{RAW}.{name}", data, {FINGERPRINT: fingerprint, BUILD: build})
     return published
+
+
+def build_id(connection: duckdb.DuckDBPyConnection) -> str:
+    """The build these raw tables were loaded by: when it loaded them."""
+    rows = connection.execute("select strftime(loaded_at, '%Y-%m-%dT%H:%M:%S.%fZ') from raw.loads").fetchall()
+    return rows[0][0] if rows else ""
 
 
 def raw_tables(connection: duckdb.DuckDBPyConnection) -> list[str]:
@@ -260,7 +270,7 @@ def arrow_table(connection: duckdb.DuckDBPyConnection, name: str) -> pa.Table:
     return connection.sql(f'select *{replace} from raw."{name}"').arrow().read_all()
 
 
-def publish(catalog: Catalog, identifier: str, data: pa.Table, fingerprint: str) -> dict:
+def publish(catalog: Catalog, identifier: str, data: pa.Table, tags: dict[str, str]) -> dict:
     content = content_hash(data)
     try:
         table = catalog.load_table(identifier)
@@ -276,7 +286,7 @@ def publish(catalog: Catalog, identifier: str, data: pa.Table, fingerprint: str)
     if not schema_matches(table, data.schema):
         with table.update_schema() as update:
             update.union_by_name(data.schema)
-    properties = {CONTENT: content, FINGERPRINT: fingerprint}
+    properties = {CONTENT: content, **tags}
     # A new table has nothing to replace, and overwrite would warn that its delete matched nothing.
     (table.append if current is None else table.overwrite)(data, snapshot_properties=properties)
     return {"snapshot_id": table.current_snapshot().snapshot_id, "rows": data.num_rows, "written": True}
@@ -307,7 +317,9 @@ def publish_build(root: Path, build_dir: Path) -> dict:
     if not warehouse.exists():
         raise LakehouseError(f"No warehouse at {warehouse}: run `capabilities build` first.")
     catalog = connect(Principal.from_env(read_env(root), "pipeline"))
-    with duckdb.connect(str(warehouse), read_only=True) as connection:
+    # Not read-only: dbt may still hold the file open in this process (after a local build), and DuckDB refuses a
+    # second, differently configured connection to it (as in build.loaded_fingerprint).
+    with duckdb.connect(str(warehouse)) as connection:
         fingerprint = connection.execute("select fingerprint from raw.loads").fetchall()[0][0]
         published = publish_raw(connection, catalog, fingerprint)
     record_in_manifest(build_dir, write_snapshots(build_dir, fingerprint, published))
@@ -369,6 +381,35 @@ def status(root: Path) -> list[dict]:
 
 def setup(root: Path) -> list[str]:
     return set_up(read_env(root))
+
+
+def build_history(root: Path) -> list:
+    """The builds the lakehouse remembers, oldest first, read as the reader."""
+    from .lakehouse_history import builds
+
+    return builds(connect(Principal.from_env(read_env(root), "reader")))
+
+
+def diff_builds(root: Path, before: str, after: str, tables: list[str] | None = None, examples: int = 3) -> dict:
+    """What changed in the raw tables between two builds, read as the reader."""
+    from .lakehouse_history import diff
+
+    return diff(connect(Principal.from_env(read_env(root), "reader")), before, after, tables, examples)
+
+
+def run_maintenance(root: Path, keep: int) -> list[dict]:
+    """Iceberg's maintenance procedures on every table, through Spark Connect (which writes as the pipeline)."""
+    from .lakehouse_maintenance import maintain
+
+    session = spark_session()
+    return maintain(connect(Principal.from_env(read_env(root), "pipeline")), session, keep)
+
+
+def publish_audit_log(root: Path) -> dict[str, int]:
+    """The agents' audit log into the lakehouse, as the pipeline principal: the runs that ended since the last time."""
+    from .lakehouse_audit import publish_audit
+
+    return publish_audit(root, connect(Principal.from_env(read_env(root), "pipeline")))
 
 
 # ============================================================================================== two engines, one catalog
