@@ -29,7 +29,7 @@ Polaris is the catalog of the local lakehouse ([ADR 0033](../../adr/0033-build-a
 - **One realm and one catalog**, both `capabilities`, with namespaces `raw`, `staging` and `marts`. Its storage is `s3://lakehouse/capabilities`.
 - **Two principals besides root**, each with a principal role and a catalog role of its own name:
   - `pipeline` has `CATALOG_MANAGE_CONTENT`: it creates tables and commits snapshots.
-  - `reader` may list and read, and nothing else. Polaris refuses its writes (403).
+  - `reader` may list and read tables and views, and nothing else. Polaris refuses its writes (403). DuckDB and Trino use it.
 - **Credentials are known, not generated.** After creating a principal, setup resets its credentials to the secret in `deploy/compose/.env` (`POST /principals/{name}/reset` with `clientId` and `clientSecret`). Running setup again changes nothing, and a secret is never lost.
 - **No vended credentials.** SeaweedFS has no STS, so the catalog is created with `stsUnavailable: true`, and each engine has its own S3 key: `pipeline` may write, `reader` only read. Without STS, those keys, not Polaris's grants, are what guard the files.
 - **No `endpoint` in the catalog's storage configuration.** Polaris passes it to every client, ahead of the client's own setting, and one address can't serve both this machine (`127.0.0.1:8333`) and a container (`seaweedfs:8333`). The catalog has only `endpointInternal`, what Polaris itself uses, and each client says where SeaweedFS is.

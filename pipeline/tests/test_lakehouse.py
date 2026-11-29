@@ -222,6 +222,22 @@ class TestCommandLine:
         assert code == 2
         assert "lakehouse.sh up" in capsys.readouterr().err
 
+    def test_a_refusal_while_building_on_the_lakehouse_is_one_line_not_a_traceback(self, tmp_path, capsys,
+                                                                                     monkeypatch):
+        from pyiceberg.exceptions import UnauthorizedError
+
+        from capabilities import cli
+
+        # given: a catalog that refuses the pipeline's key, as after the keys changed without a reset
+        def refuse(root, build_dir, target):
+            raise UnauthorizedError("NotAuthorizedException: Unable to authenticate\nmore")
+        monkeypatch.setattr(cli, "run_build", refuse)
+        # when/then: the build stops with the step and the catalog's first line
+        assert cli.main(["--root", str(tmp_path), "build", "--lakehouse"]) == 2
+        error = capsys.readouterr().err
+        assert "build --lakehouse failed: UnauthorizedError" in error and "Unable to authenticate" in error
+        assert "more" not in error and "Traceback" not in error
+
     def test_a_refusal_from_the_catalog_is_one_line_not_a_traceback(self, tmp_path, capsys, monkeypatch):
         from pyiceberg.exceptions import ForbiddenError
 

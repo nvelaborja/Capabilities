@@ -421,11 +421,11 @@ When the local lakehouse is running, the raw tables are also kept as [Apache Ice
 | Catalog | `capabilities` | On `s3://lakehouse/capabilities`. `stsUnavailable`, no client endpoint, dropping purges files. |
 | Namespaces | `raw`, `staging`, `marts` | `raw` is written today; staging and marts come with slice 5b. |
 | Principal `pipeline` | its principal role and catalog role, `pipeline` | `CATALOG_MANAGE_CONTENT`; S3 key `pipeline`, which may write. |
-| Principal `reader` | its principal role and catalog role, `reader` | Lists and reads only; S3 key `reader`, which may only read. |
+| Principal `reader` | its principal role and catalog role, `reader` | Lists and reads tables and views only; S3 key `reader`, which may only read. DuckDB's checks and Trino use it. |
 
 **Publishing.** After a build, `capabilities lakehouse publish`, or the Dagster asset `lakehouse/raw`, copies each table in DuckDB's `raw` schema to `raw.<table>`, as the pipeline. JSON columns become text, timestamps UTC, and Cliopatria's polygons stay WKB bytes. A table whose content changed is overwritten as a new snapshot, whose properties carry the build's fingerprint (`capabilities.fingerprint`) and a hash of the content (`capabilities.content-sha256`). An unchanged table gets no snapshot, and an always-empty one none at all, since DuckDB can't read PyIceberg's empty manifest list. A new column is added to the table's schema before it is written. The snapshot ids go to `build/lakehouse.json` and into the manifest when it is the same build's. The asset runs after `graph_manifest`, so a stopped lakehouse fails only itself.
 
-**Reading.** DuckDB attaches the catalog as the reader (`attach_duckdb`), and Spark, through Spark Connect, uses it as the pipeline. `capabilities lakehouse check` counts every table as the catalog records it and as DuckDB reads it; with `--spark`, as Spark reads it too, and then Spark writes `staging.engine_check`, DuckDB reads it, and Spark drops it.
+**Reading.** DuckDB attaches the catalog as the reader (`attach_duckdb`), Trino uses it as the reader too, and Spark, through Spark Connect, uses it as the pipeline (the check writes a table). `capabilities lakehouse check` counts every table as the catalog records it and as DuckDB reads it; with `--spark`, as Spark reads it too, and then Spark writes `staging.engine_check`, DuckDB reads it, and Spark drops it.
 
 On 2026-11-28, publishing the 18 raw tables from nothing took about 6 seconds, and a second publish wrote nothing. Going from an empty stack to every table checked in both engines took 69 seconds.
 

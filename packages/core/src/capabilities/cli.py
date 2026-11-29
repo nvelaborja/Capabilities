@@ -251,6 +251,8 @@ def build_on_lakehouse(root: Path, build_dir: Path) -> dict:
         raise UsageError(str(exc)) from exc
     except OSError as exc:
         raise UsageError(f"The lakehouse isn't reachable ({exc}). Is it running? deploy/compose/lakehouse.sh up") from exc
+    except lakehouse.engine_errors() as exc:
+        raise UsageError(engine_failure("build --lakehouse", exc)) from exc
 
 
 def cmd_lakehouse(args, root: Path) -> int:
@@ -277,9 +279,14 @@ def cmd_lakehouse(args, root: Path) -> int:
     except OSError as exc:  # requests' and PyArrow's connection errors
         raise UsageError(f"The lakehouse isn't reachable ({exc}). Is it running? deploy/compose/lakehouse.sh up") from exc
     except lakehouse.engine_errors() as exc:
-        message = str(exc).strip().splitlines()[0] if str(exc).strip() else ""
-        raise UsageError(f"lakehouse {args.action} failed: {type(exc).__name__}: {message[:300]}") from exc
+        raise UsageError(engine_failure(f"lakehouse {args.action}", exc)) from exc
     return 0
+
+
+def engine_failure(step: str, exc: Exception) -> str:
+    """A refusal or failure from Polaris, DuckDB or Spark, in a line: the step, the error's kind and its first line."""
+    message = str(exc).strip().splitlines()[0] if str(exc).strip() else ""
+    return f"{step} failed: {type(exc).__name__}: {message[:300]}"
 
 
 def print_lakehouse(tables: list[dict]) -> None:

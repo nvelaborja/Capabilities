@@ -59,7 +59,7 @@ def build(root: Path, build_dir: Path, target: str = LOCAL) -> dict:
         from .lakehouse import prepare_build
 
         prepare_build(root, build_dir)
-    run_dbt(build_dir, target, root)
+    run_dbt(build_dir, target)
     return write_manifest(root, build_dir, target)
 
 
@@ -184,12 +184,11 @@ def dbt_target_path(build_dir: Path) -> Path:
     return build_dir / "dbt" / "target"
 
 
-def run_dbt(build_dir: Path, target: str = LOCAL, root: Path | None = None) -> None:
+def run_dbt(build_dir: Path, target: str = LOCAL) -> None:
+    """dbt build on the target. On the lakehouse, the keys are already in the environment (lakehouse_environment)."""
     from dbt.cli.main import dbtRunner
 
     dbt_environment(build_dir)
-    if target == LAKEHOUSE:
-        lakehouse_environment(root)
     result = dbtRunner().invoke([
         "build",
         "--project-dir", str(DBT_PROJECT),

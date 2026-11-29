@@ -36,11 +36,12 @@ REGION = "us-east-1"  # SeaweedFS ignores it; the S3 clients need one
 CONTENT = "capabilities.content-sha256"
 FINGERPRINT = "capabilities.fingerprint"
 
-# Each principal's catalog role and privileges (ADR 0054). The pipeline writes; the reader only reads.
+# Each principal's catalog role and privileges (ADR 0054). The pipeline writes; the reader only reads. Listing a
+# namespace's views too: Trino lists both when it shows tables (ADR 0055).
 ROLES = {
     "pipeline": ["CATALOG_MANAGE_CONTENT"],
     "reader": ["CATALOG_READ_PROPERTIES", "NAMESPACE_LIST", "NAMESPACE_READ_PROPERTIES", "TABLE_LIST",
-               "TABLE_READ_PROPERTIES", "TABLE_READ_DATA"],
+               "TABLE_READ_PROPERTIES", "TABLE_READ_DATA", "VIEW_LIST", "VIEW_READ_PROPERTIES"],
 }
 
 

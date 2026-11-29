@@ -20,7 +20,7 @@ Trino is a distributed SQL query engine. It stores nothing itself: *connectors* 
 
 Trino is the lakehouse's third engine, in the Compose profile `trino` ([ADR 0055](../../adr/0055-run-dbt-on-duckdb-against-iceberg-with-a-materialization-of-our-own.md)):
 
-- **`trinodb/trino:484`**, single node, with one catalog, `lake`: Polaris's `capabilities` catalog as the `pipeline` principal (OAuth2), with SeaweedFS at `http://seaweedfs:8333` and no vended credentials, since SeaweedFS has no STS ([ADR 0054](../../adr/0054-run-a-local-lakehouse-on-seaweedfs-polaris-and-postgres-in-docker-compose.md)).
+- **`trinodb/trino:484`**, single node, with one catalog, `lake`: Polaris's `capabilities` catalog as the read-only `reader` principal (OAuth2), with the reader's S3 key: Trino only queries, and Polaris refuses its writes and drops, with SeaweedFS at `http://seaweedfs:8333` and no vended credentials, since SeaweedFS has no STS ([ADR 0054](../../adr/0054-run-a-local-lakehouse-on-seaweedfs-polaris-and-postgres-in-docker-compose.md)).
 - **It reads every table**: raw, staging and marts. Geometries, stored as WKB, read with `ST_GeomFromBinary`. It was also the one engine besides DuckDB that read Iceberg's format 3 geometry as written by DuckDB.
 - **It was tried for dbt** (dbt-trino 1.12.0) and not chosen: its materializations work on Iceberg as they are, but every model would be rewritten in its dialect ([ADR 0055](../../adr/0055-run-dbt-on-duckdb-against-iceberg-with-a-materialization-of-our-own.md)).
 - **One engine at a time** on an 8 GB machine: it uses about 1.07 GB, so `lakehouse.sh trino` stops Spark first.
@@ -46,6 +46,7 @@ deploy/compose/lakehouse.sh sql "select snapshot_id, committed_at from raw.\"mrd
 - **The catalog's secrets are filled in by Compose** from `deploy/compose/.env`; Trino marks them sensitive, and none appeared in its log.
 - **Metadata tables** are addressed with a `$`: `"table$snapshots"`, `"table$files"`, `"table$history"`.
 - **No `qualify`**: filter a window function in a subquery instead.
+- **`show tables` lists views too**, so the reader may list views (`VIEW_LIST`, `VIEW_READ_PROPERTIES`) as well as tables.
 
 ## Further reading
 

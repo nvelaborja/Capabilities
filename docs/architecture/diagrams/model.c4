@@ -289,7 +289,7 @@ model {
       }
       trino = component 'Trino' {
         technology 'Trino 484, Iceberg connector (profile trino)'
-        description 'A third engine, started on demand instead of Spark: reads every table through Polaris, as the pipeline. Tried for dbt and not chosen (ADR 0055).'
+        description 'A third engine, started on demand instead of Spark: reads every table through Polaris, as the reader. Tried for dbt and not chosen (ADR 0055).'
       }
       spark = component 'Spark Connect' {
         technology 'Apache Spark 4.1 with Iceberg 1.12 (profile spark)'
