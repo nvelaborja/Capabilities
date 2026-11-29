@@ -69,6 +69,8 @@ class TestBuiltGraph:
     def test_the_manifest_records_the_inputs_and_how_many_nodes(self, repo_root, built_dir):
         manifest = json.loads((graph_dir(built_dir) / MANIFEST_FILE).read_text())
         assert manifest["fingerprint"] == fingerprint(repo_root, built_dir)
+        # Built in the DuckDB warehouse, the default, not on the lakehouse (ADR 0055).
+        assert manifest["target"] == "local"
         curated = Graph.from_curated(repo_root)
         with (repo_root / "data" / "crosswalks" / "ore_minerals.csv").open(newline="", encoding="utf-8") as file:
             minerals = sum(1 for row in csv.DictReader(file) if row["class"] != "none")

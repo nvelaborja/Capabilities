@@ -17,9 +17,9 @@ views {
 
   view lakehouse {
     title 'The lakehouse'
-    description 'Optional and local (ADR 0054): the raw tables as Iceberg tables in a Polaris catalog on SeaweedFS, written after each build, and read by DuckDB and Spark alike.'
+    description 'Optional and local (ADR 0054, ADR 0055): the raw tables as Iceberg tables in a Polaris catalog on SeaweedFS, and with build --lakehouse staging and marts too, built by dbt on DuckDB; read by DuckDB, Spark and Trino alike.'
     include capabilities.lakehouse.*
-    include capabilities.pipeline.publisher, capabilities.pipeline.dagster, capabilities.core.cli
+    include capabilities.pipeline.publisher, capabilities.pipeline.dagster, capabilities.pipeline.dbt, capabilities.core.cli
     include capabilities.warehouse, capabilities.artifact.manifest
     include contributor
     autoLayout LeftRight

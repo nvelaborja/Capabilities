@@ -3,7 +3,9 @@
 #
 #   deploy/compose/lakehouse.sh up       # write .env with fresh keys (first time only), start, set the catalog up
 #   deploy/compose/lakehouse.sh status   # the services, their memory, and the catalog's tables
-#   deploy/compose/lakehouse.sh spark    # also start Spark Connect (on 8 GB, one engine at a time)
+#   deploy/compose/lakehouse.sh spark    # also start Spark Connect (stops Trino first: on 8 GB, one engine at a time)
+#   deploy/compose/lakehouse.sh trino    # also start Trino, a third engine (stops Spark first)
+#   deploy/compose/lakehouse.sh sql 'select count(*) from marts.graph_nodes'   # a query in Trino
 #   deploy/compose/lakehouse.sh down     # stop everything, keeping the data
 #   deploy/compose/lakehouse.sh reset    # stop and delete the data (the build writes it again)
 #
@@ -57,9 +59,24 @@ up() {
 
 spark() {
   title "Starting Spark Connect"
+  # On 8 GB, one engine at a time.
+  "${COMPOSE[@]}" --profile trino stop trino >/dev/null 2>&1 || true
   gum spin --spinner dot --show-error --title "Spark (downloads Iceberg's jars the first time)…" -- \
     "${COMPOSE[@]}" --profile spark up -d --wait spark
   ok "Spark Connect at sc://127.0.0.1:15002."
+}
+
+trino() {
+  title "Starting Trino"
+  # On 8 GB, one engine at a time.
+  "${COMPOSE[@]}" --profile spark stop spark >/dev/null 2>&1 || true
+  gum spin --spinner dot --show-error --title "Trino…" -- "${COMPOSE[@]}" --profile trino up -d --wait trino
+  ok "Trino at http://127.0.0.1:8080, catalog lake: deploy/compose/lakehouse.sh sql 'select ...'"
+}
+
+# A query in Trino's command line, inside its container.
+sql() {
+  "${COMPOSE[@]}" --profile trino exec -T trino trino --catalog lake --execute "$1"
 }
 
 status() {
@@ -81,13 +98,13 @@ status() {
 
 down() {
   title "Stopping the lakehouse"
-  "${COMPOSE[@]}" --profile spark down
+  "${COMPOSE[@]}" --profile spark --profile trino down
   ok "Stopped. The data is kept; lakehouse.sh reset deletes it."
 }
 
 reset() {
   gum confirm "Delete the lakehouse's data (its tables, snapshots and catalog)?" || exit 0
-  "${COMPOSE[@]}" --profile spark down -v
+  "${COMPOSE[@]}" --profile spark --profile trino down -v
   ok "Deleted. The next build on the lakehouse writes every table again."
 }
 
@@ -96,10 +113,12 @@ main() {
   case "${1:-}" in
     up) up ;;
     spark) spark ;;
+    trino) trino ;;
+    sql) sql "${2:?a query, in quotes}" ;;
     status) status ;;
     down) down ;;
     reset) reset ;;
-    *) gum style "Usage: lakehouse.sh up | spark | status | down | reset"; exit 2 ;;
+    *) gum style "Usage: lakehouse.sh up | spark | trino | sql '<query>' | status | down | reset"; exit 2 ;;
   esac
 }
 

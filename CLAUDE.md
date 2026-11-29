@@ -45,6 +45,8 @@ cd pipeline && uv run dg launch --job agent_recheck --config-json '{"ops": {"rec
 uv run capabilities withdraw reference <route> --citation "<citation>" --reason "<why>" --report <issue>   # take an agent's fact out (or: withdraw ore <mineral>)
 deploy/compose/lakehouse.sh up                 # the local lakehouse (ADR 0054): SeaweedFS, Postgres, Polaris in Docker; keys in deploy/compose/.env
 uv run capabilities lakehouse publish          # the last build's raw tables to Iceberg (or the Dagster asset lakehouse/raw)
+uv run capabilities build --lakehouse          # staging and marts as Iceberg tables too, same artifact (ADR 0055; Dagster: CAPABILITIES_DBT_TARGET=lakehouse)
+deploy/compose/lakehouse.sh trino && deploy/compose/lakehouse.sh sql 'select count(*) from marts.graph_nodes'   # Trino, a third engine
 uv run capabilities lakehouse status           # its tables, snapshots and when each was written
 deploy/compose/lakehouse.sh spark && uv run capabilities lakehouse check --spark   # DuckDB and Spark read the same tables
 deploy/compose/lakehouse.sh down               # stop it (reset deletes its data)

@@ -107,7 +107,7 @@ model {
       }
       dbt = component 'dbt project' {
         technology 'dbt Core with the DuckDB adapter'
-        description 'pipeline/dbt: sources, staging views and marts, with data tests. Marts are written as Parquet; geometries use the DuckDB spatial extension.'
+        description 'pipeline/dbt: sources, staging views and marts, with data tests. Marts are written as Parquet; geometries use the DuckDB spatial extension. On the lakehouse target, a materialization of our own (iceberg_table) writes staging and marts as Iceberg tables with typed DuckDB views over them (ADR 0055).'
       }
     }
 
@@ -283,6 +283,14 @@ model {
         technology 'Apache Iceberg tables'
         description 'Every raw table of the build, one snapshot per build that changed it, tagged with the inputs fingerprint. Older snapshots can be read again (time travel).'
       }
+      derivedIceberg = table 'staging.*, marts.* (Iceberg)' {
+        technology 'Apache Iceberg tables, written by dbt on DuckDB'
+        description 'With build --lakehouse: every staging model and mart, JSON as text and geometries as WKB so every engine reads them, recreated each build (ADR 0055).'
+      }
+      trino = component 'Trino' {
+        technology 'Trino 484, Iceberg connector (profile trino)'
+        description 'A third engine, started on demand instead of Spark: reads every table through Polaris, as the reader. Tried for dbt and not chosen (ADR 0055).'
+      }
       spark = component 'Spark Connect' {
         technology 'Apache Spark 4.1 with Iceberg 1.12 (profile spark)'
         description 'A second engine, started on demand: the Python client (pyspark-client) talks to it over gRPC, so no JVM is needed outside the container. Reads and writes the same tables through Polaris.'
@@ -362,6 +370,15 @@ model {
   capabilities.lakehouse.spark -> capabilities.lakehouse.polaris 'loads tables (REST, OAuth2)'
   capabilities.lakehouse.spark -> capabilities.lakehouse.objectStore 'reads and writes files'
   capabilities.warehouse -[lineage]-> capabilities.lakehouse.rawIceberg 'raw tables, as Iceberg snapshots'
+  capabilities.pipeline.dbt -> capabilities.lakehouse.polaris 'on the lakehouse target: reads raw, writes staging and marts'
+  capabilities.pipeline.dbt -> capabilities.lakehouse.objectStore 'writes the models\' files'
+  capabilities.lakehouse.polaris -> capabilities.lakehouse.derivedIceberg 'catalogs'
+  capabilities.lakehouse.rawIceberg -[lineage]-> capabilities.lakehouse.derivedIceberg 'dbt on DuckDB (build --lakehouse)'
+  capabilities.lakehouse.derivedIceberg -[lineage]-> capabilities.artifact 'the same marts, as Parquet'
+  capabilities.pipeline.publisher -> capabilities.lakehouse.derivedIceberg 'purges before dbt rebuilds them'
+  capabilities.lakehouse.trino -> capabilities.lakehouse.polaris 'loads tables (REST, OAuth2)'
+  capabilities.lakehouse.trino -> capabilities.lakehouse.objectStore 'reads files'
+  contributor -> capabilities.lakehouse.trino 'queries with lakehouse.sh sql'
 
   // Serving
   capabilities.web -> capabilities.api 'calls /api (JSON over HTTP)'

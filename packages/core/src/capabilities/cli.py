@@ -78,6 +78,8 @@ def build_parser() -> argparse.ArgumentParser:
     cmd.set_defaults(handler=cmd_serve)
 
     cmd = commands.add_parser("build", help="Build the graph the app reads, from the curated layer, with dbt.")
+    cmd.add_argument("--lakehouse", action="store_true", help="Build staging and marts as Iceberg tables in the local "
+                     "lakehouse (deploy/compose/lakehouse.sh up), writing the same graph (ADR 0055).")
     cmd.set_defaults(handler=cmd_build)
 
     cmd = commands.add_parser(
@@ -156,7 +158,10 @@ def build_selection(graph: Graph, profile: str | None, select: list[str], desele
 
 
 def cmd_build(args, root: Path) -> int:
-    manifest = run_build(root, build_dir_for(root, args.build_dir))
+    if args.lakehouse:
+        manifest = build_on_lakehouse(root, build_dir_for(root, args.build_dir))
+    else:
+        manifest = run_build(root, build_dir_for(root, args.build_dir))
     tables = manifest["tables"]
     upstream = ", ".join(f"{name} ({snapshot['copy']} of {snapshot['retrieved_at'][:10]})"
                          for name, snapshot in sorted(manifest["upstream"].items()))
@@ -236,6 +241,20 @@ def cmd_backup(args, root: Path) -> int:
     return 0
 
 
+def build_on_lakehouse(root: Path, build_dir: Path) -> dict:
+    """`build --lakehouse`, with the lakehouse's failures reported as the other lakehouse commands report them."""
+    from capabilities_pipeline import lakehouse
+
+    try:
+        return run_build(root, build_dir, "lakehouse")
+    except lakehouse.LakehouseError as exc:
+        raise UsageError(str(exc)) from exc
+    except OSError as exc:
+        raise UsageError(f"The lakehouse isn't reachable ({exc}). Is it running? deploy/compose/lakehouse.sh up") from exc
+    except lakehouse.engine_errors() as exc:
+        raise UsageError(engine_failure("build --lakehouse", exc)) from exc
+
+
 def cmd_lakehouse(args, root: Path) -> int:
     try:
         from capabilities_pipeline import lakehouse
@@ -260,9 +279,14 @@ def cmd_lakehouse(args, root: Path) -> int:
     except OSError as exc:  # requests' and PyArrow's connection errors
         raise UsageError(f"The lakehouse isn't reachable ({exc}). Is it running? deploy/compose/lakehouse.sh up") from exc
     except lakehouse.engine_errors() as exc:
-        message = str(exc).strip().splitlines()[0] if str(exc).strip() else ""
-        raise UsageError(f"lakehouse {args.action} failed: {type(exc).__name__}: {message[:300]}") from exc
+        raise UsageError(engine_failure(f"lakehouse {args.action}", exc)) from exc
     return 0
+
+
+def engine_failure(step: str, exc: Exception) -> str:
+    """A refusal or failure from Polaris, DuckDB or Spark, in a line: the step, the error's kind and its first line."""
+    message = str(exc).strip().splitlines()[0] if str(exc).strip() else ""
+    return f"{step} failed: {type(exc).__name__}: {message[:300]}"
 
 
 def print_lakehouse(tables: list[dict]) -> None:
@@ -271,6 +295,9 @@ def print_lakehouse(tables: list[dict]) -> None:
     if not tables:
         print("The lakehouse has no tables yet: `capabilities lakehouse publish` after a build writes raw.")
     for table in tables:
+        if "unreadable" in table:
+            print(f"  {table['table']:32} can't be read by PyIceberg: {table['unreadable']}")
+            continue
         when = ("last written " + datetime.fromtimestamp(table["written_at"] / 1000, timezone.utc).strftime(
             "%Y-%m-%d %H:%M UTC") if table["written_at"] else "empty, never written")
         print(f"  {table['table']:32} {table['rows']:>9,} rows  {table['snapshots']:>3} snapshots  {when}")

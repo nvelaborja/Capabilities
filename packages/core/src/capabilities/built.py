@@ -327,9 +327,10 @@ def run_backup(root: Path, build_dir: Path) -> dict[str, dict | None]:
     return {dataset.name: back_up(dataset, root, build_dir) for dataset in DATASETS}
 
 
-def run_build(root: Path, build_dir: Path) -> dict:
+def run_build(root: Path, build_dir: Path, target: str = "local") -> dict:
+    """Build the graph; `target` is where dbt builds it: `local` (the DuckDB warehouse) or `lakehouse` (ADR 0055)."""
     try:
         from capabilities_pipeline.build import build
     except ImportError as exc:  # the core package can be installed alone
         raise LoadError("Building the graph needs the pipeline package. Run `uv sync` in the repository.") from exc
-    return build(root, build_dir)
+    return build(root, build_dir, target)

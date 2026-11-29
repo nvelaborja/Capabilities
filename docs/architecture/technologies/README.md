@@ -18,7 +18,7 @@ One page per technology the project uses. Each page teaches the technology, enou
 | DuckDB | The analytical database the build runs in, and how the app reads the built graph | [duckdb.md](duckdb.md) |
 | Apache Parquet | The file format of the built graph | [parquet.md](parquet.md) |
 | DuckDB spatial and GeoParquet | Points for where sources are found, profile areas from Cliopatria's borders, and which places are inside them | [duckdb-spatial-and-geoparquet.md](duckdb-spatial-and-geoparquet.md) |
-| dbt | Transforms and tests the data inside DuckDB | [dbt.md](dbt.md) |
+| dbt | Transforms and tests the data inside DuckDB, locally or on the lakehouse's Iceberg tables | [dbt.md](dbt.md) |
 | Wikidata and SPARQL | Quantity values for our things, from one query to Wikidata | [wikidata-and-sparql.md](wikidata-and-sparql.md) |
 | OpenAlex and Crossref | Checking that cited works exist, and finding free copies to read | [openalex-and-crossref.md](openalex-and-crossref.md) |
 | Claude Code agents | Agents that propose ore crosswalk rows, on a Claude subscription, checked by code and by each other | [claude-code-agents.md](claude-code-agents.md) |
@@ -31,6 +31,7 @@ One page per technology the project uses. Each page teaches the technology, enou
 | Apache Polaris | The lakehouse's Iceberg REST catalog, with principals and roles | [apache-polaris.md](apache-polaris.md) |
 | SeaweedFS | S3-compatible storage for the lakehouse, locally | [seaweedfs.md](seaweedfs.md) |
 | Apache Spark and Spark Connect | The lakehouse's second engine, reading and writing the same tables | [apache-spark.md](apache-spark.md) |
+| Trino | A third engine on the lakehouse's tables, tried for dbt | [trino.md](trino.md) |
 | Docker and Docker Compose | Running the lakehouse's services locally | [docker-compose.md](docker-compose.md) |
 | LikeC4 | Architecture diagrams as code | [likec4.md](likec4.md) |
 | GitHub Actions | Continuous integration | [github-actions.md](github-actions.md) |
@@ -41,7 +42,6 @@ These get a page in the pull request that introduces them ([ADR 0039](../../adr/
 
 | Technology | Milestone | Role |
 |---|---|---|
-| Trino | M5 | A third engine on the same Iceberg tables, tried for dbt in 5b |
 | Kubernetes and Helm | M6 | Running the platform on a local cluster |
 | Apache Kafka (Strimzi) | M7 | Usage events from the web app |
 | Databricks | M9 (optional) | Running the same dbt project in a managed platform |

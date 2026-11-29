@@ -41,18 +41,29 @@ class BuildError(LoadError):
     """dbt failed: a model errored or a data test found a problem."""
 
 
-def build(root: Path, build_dir: Path) -> dict:
+LOCAL = "local"
+LAKEHOUSE = "lakehouse"
+
+
+def build(root: Path, build_dir: Path, target: str = LOCAL) -> dict:
     """Build the graph from the inputs under `root` into `build_dir`, and return the manifest.
 
     The same three steps are Dagster assets in `definitions.py`; this runs them in order without Dagster, which is
-    what `capabilities build` and the automatic rebuild use.
+    what `capabilities build` and the automatic rebuild use. On the `lakehouse` target (ADR 0055) the raw tables are
+    published to the lakehouse first, and dbt builds staging and marts there, writing the same artifact.
     """
+    if target == LAKEHOUSE:
+        lakehouse_environment(root)  # first, so that a lakehouse never started stops the build at once
     load_inputs(root, build_dir)
-    run_dbt(build_dir)
-    return write_manifest(root, build_dir)
+    if target == LAKEHOUSE:
+        from .lakehouse import prepare_build
+
+        prepare_build(root, build_dir)
+    run_dbt(build_dir, target)
+    return write_manifest(root, build_dir, target)
 
 
-def write_manifest(root: Path, build_dir: Path) -> dict:
+def write_manifest(root: Path, build_dir: Path, target: str = LOCAL) -> dict:
     """Record what the graph was built from. Written last: a build that failed part-way leaves no manifest that
     matches, so it is never read as current."""
     manifest = {
@@ -62,6 +73,8 @@ def write_manifest(root: Path, build_dir: Path) -> dict:
         "fingerprint": loaded_fingerprint(build_dir),
         "built_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "git_commit": git_commit(root),
+        # Where dbt built it: the DuckDB warehouse, or the lakehouse's Iceberg tables (ADR 0055).
+        "target": target,
         "tables": {
             name: row_count(graph_dir(build_dir) / name)
             for name in (NODES_FILE, FACTS_FILE, OCCURRENCES_FILE, QUEUE_FILE, CHECKS_FILE, PROFILE_AREAS_FILE,
@@ -157,11 +170,22 @@ def dbt_environment(build_dir: Path) -> None:
     os.environ["DO_NOT_TRACK"] = "1"
 
 
+def lakehouse_environment(root: Path) -> None:
+    """The pipeline principal's keys, for the lakehouse target's profile, from deploy/compose/.env: into this process's
+    environment, never onto a command line (ADR 0054)."""
+    from .lakehouse import Principal, read_env
+
+    pipeline = Principal.from_env(read_env(root), "pipeline")
+    os.environ["POLARIS_PIPELINE_SECRET"] = pipeline.secret
+    os.environ["S3_PIPELINE_SECRET"] = pipeline.s3_secret
+
+
 def dbt_target_path(build_dir: Path) -> Path:
     return build_dir / "dbt" / "target"
 
 
-def run_dbt(build_dir: Path) -> None:
+def run_dbt(build_dir: Path, target: str = LOCAL) -> None:
+    """dbt build on the target. On the lakehouse, the keys are already in the environment (lakehouse_environment)."""
     from dbt.cli.main import dbtRunner
 
     dbt_environment(build_dir)
@@ -171,6 +195,7 @@ def run_dbt(build_dir: Path) -> None:
         "--profiles-dir", str(DBT_PROJECT),
         "--target-path", str(dbt_target_path(build_dir)),
         "--log-path", str(build_dir / "dbt" / "logs"),
+        "--target", target,
         "--quiet",
     ])
     if not result.success:

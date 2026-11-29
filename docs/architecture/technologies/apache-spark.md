@@ -23,7 +23,7 @@ Spark is the second engine of the lakehouse: it proves that the tables are share
 - **Spark Connect in a container**: `apache/spark:4.1.4` with Iceberg 1.12.0, in [Compose](docker-compose.md)'s `spark` profile, started with `lakehouse.sh spark`. This machine needs no JDK; Python talks to it with `pyspark-client` 4.1.4.
 - **The catalog `lake`**, set as Spark's default, is Polaris's `capabilities` catalog, as the `pipeline` principal, with SeaweedFS at `http://seaweedfs:8333` inside Compose.
 - **`capabilities lakehouse check --spark`** counts every table in Spark and in DuckDB and compares both with the catalog. Then Spark writes `staging.engine_check`, DuckDB reads it, and Spark drops it.
-- **In 5b**, dbt-spark through Spark Connect is one of the engines tried for the staging and mart models.
+- **dbt-spark was tried** for the staging and mart models, through Spark Connect (its `session` method with `SPARK_REMOTE` set), and not chosen: its materializations work on Iceberg, but every model would be rewritten, and Spark 4.1 has five spatial functions, not the ones the marts use ([ADR 0055](../../adr/0055-run-dbt-on-duckdb-against-iceberg-with-a-materialization-of-our-own.md)). Spark reads the marts' geometries with `st_geomfromwkb` once `spark.sql.geospatial.enabled` is set.
 
 ## Where it lives
 
