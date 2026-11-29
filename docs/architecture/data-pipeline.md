@@ -447,6 +447,41 @@ Two models depended on row order, which the lakehouse changed, and now take an e
 
 **Trino** (`deploy/compose/lakehouse.sh trino`, then `lakehouse.sh sql '<query>'`) is a third engine on the same tables. It runs one at a time with Spark.
 
+### The audit log, history and upkeep
+
+These are described in [ADR 0056](../adr/0056-keep-the-lakehouse-history-the-audit-log-and-its-upkeep.md); the code is in `lakehouse_audit.py`, `lakehouse_history.py`, `lakehouse_maintenance.py` and `lakehouse_verify.py`.
+
+**The audit log's copy.** `capabilities lakehouse audit`, or the Dagster asset `lakehouse/audit`, appends to `audit.run_starts`, `audit.calls`, `audit.checks`, `audit.outcomes` and `audit.run_ends` the rows of every run that has ended since the last copy. Each copy is one snapshot per table. JSON is kept as text. `audit/agents.duckdb` stays the record, and the agents never write to the lakehouse.
+
+**Builds and time travel.** Each raw snapshot's properties name its build (`capabilities.build`, when the build loaded its inputs) and fingerprint.
+- `capabilities lakehouse builds` lists the builds the lakehouse remembers, from `raw.loads`' snapshots.
+- `capabilities lakehouse diff <before> <after> [--table t]` compares each raw table at two builds, reading each at the snapshot that build left it in. It reports rows added and removed, with examples, and columns added and removed. A build is named by its fingerprint, the start of it, `previous` or `latest`.
+
+**Upkeep.** `capabilities lakehouse maintain [--keep N]`, or the Dagster job `lakehouse_maintenance`, runs Iceberg's procedures through Spark Connect. Start Spark first with `lakehouse.sh spark`.
+
+| Procedure | On | Does |
+|---|---|---|
+| `expire_snapshots` | raw, audit | Forgets snapshots and deletes the files only they used. A raw table keeps the snapshot it was in at each of the last N builds (default 10) and its current one; an audit table keeps its last N. |
+| `rewrite_data_files`, `rewrite_manifests` | raw, audit | Compacts small files. |
+| `remove_orphan_files` | every table | Deletes files older than 24 hours that no snapshot uses (Iceberg's own limit), listed through the table's S3 client (`prefix_listing`). |
+
+**Schema evolution.** An upstream column is taken on purpose, in five steps:
+
+1. A dataset that publishes a new column fails its download, because the columns are checked against `columns` in `upstream.py`.
+2. To take it, add it to `columns`, to the staging model and to its tests.
+3. Download in Dagster, then `capabilities backup`.
+4. The next publish adds the column to the raw table. Older snapshots read it as empty, and `lakehouse diff` names it under "columns added".
+5. A build from an older backup without it writes it empty, and the table keeps it. A column leaves a table only when someone drops it.
+
+**M5's done-when check.** `capabilities lakehouse verify [--spark]`:
+1. builds locally and keeps the graph in `build/verify-local-graph/`;
+2. builds on the lakehouse;
+3. compares every mart;
+4. copies the audit log;
+5. counts every table in each engine.
+
+`deploy/compose/lakehouse.sh rebuild` does that from an empty lakehouse. On 2026-11-28 it took 108 s: the same nine marts, and 50 tables agreeing in the catalog, DuckDB and Spark.
+
 ## Comparison with history
 
 After the build, the `backtest` asset, or `uv run capabilities backtest`, compares the graph with Seshat ([ADR 0053](../adr/0053-compare-the-graph-with-seshats-codings-of-polities-in-the-build-only.md); `history.py`). For each generated profile it explores from the sources worked in its area by its last year, nothing hand-picked, and compares each crosswalked variable: a thing (is it reached?) or `worked_source` (was a place in the area worked by then?).
@@ -475,9 +510,10 @@ The same steps are Dagster assets ([Dagster](technologies/dagster.md)). `assets.
 | `graph_facts`, `graph_nodes`, `source_occurrences`, `profile_areas`, `profile_occurrences`, `profile_sources`, `history_codings`, `reference_checks`, `curation_queue` | marts | dbt marts, written as Parquet | Their tests above |
 | `graph_manifest` | marts | Publish (`write_manifest`) | None |
 | `backtest` | marts | The comparison with history (`write_backtest` in `history.py`), after the manifest | None |
+| `lakehouse/audit` | lakehouse | Copy the agents' audit log to the lakehouse's `audit` namespace: ended runs not yet copied (`publish_audit` in `lakehouse_audit.py`). Defined once the lakehouse is set up | None |
 | `lakehouse/raw` | lakehouse | Publish the raw tables to Iceberg (`publish_build` in `lakehouse.py`), after the manifest. Defined only once `deploy/compose/.env` exists, so `--assets '*'` works without the lakehouse, and not on the lakehouse target, where the raw step publishes them | None |
 
-**The agent job.** `agent_curation` is a job, not an asset, so "Materialize all" never starts it. Its one op, `curate`, takes its task, size and settings as run config (`task`, `items`, `names`, `evaluate`, `find_only`, the two models and their efforts, the usage thresholds, `pull_request`, `base`) and the `downloads` resource for the gate's downloads. See [Agent curation](#agent-curation). `agent_recheck`, also a job and only started by hand, checks merged agent facts again; see [Withdrawing and re-checking](#withdrawing-and-re-checking).
+**The agent job.** `agent_curation` is a job, not an asset, so "Materialize all" never starts it. Its one op, `curate`, takes its task, size and settings as run config (`task`, `items`, `names`, `evaluate`, `find_only`, the two models and their efforts, the usage thresholds, `pull_request`, `base`) and the `downloads` resource for the gate's downloads. See [Agent curation](#agent-curation). `agent_recheck`, also a job and only started by hand, checks merged agent facts again; see [Withdrawing and re-checking](#withdrawing-and-re-checking). `lakehouse_maintenance` (once the lakehouse is set up) runs Iceberg's upkeep through Spark, with `keep` as run config; see [The audit log, history and upkeep](#the-audit-log-history-and-upkeep).
 
 Every dbt test that belongs to one model or source is an asset check (94 today). Tests that compare two tables, such as `crosswalk_maps_to_sources`, still run in `dbt build` but aren't attached to an asset. "Materialize all" downloads every dataset again, and looks up every cited work; to rebuild from the snapshots you have, select everything except the `upstream` group. Loading the definitions runs `dbt parse` first, so the asset list always matches the dbt project. dbt's files for each Dagster run go in `build/dbt/target/<run>/`.
 
@@ -629,6 +665,7 @@ The built graph has the curated graph's documents in the same order, except that
 | `deploy/compose/compose.yaml`, `lakehouse.sh` | The lakehouse's services, and the script that starts, reports on, stops and resets them. |
 | `deploy/compose/.env` | The lakehouse's keys: Postgres, Polaris's root, `pipeline` and `reader` principals, and the three S3 identities. Written by `lakehouse.sh up`; ignored by git. |
 | `build/lakehouse.json` | The Iceberg snapshot of each raw table published, with the fingerprint of the build it came from. |
+| `build/verify-local-graph/` | `lakehouse verify`'s copy of the local build's graph, to compare with the lakehouse's. |
 | `build/lakehouse.duckdb` | On the lakehouse target, dbt's DuckDB views over the Iceberg tables, which give them their types back. |
 | `pipeline/dbt/macros/iceberg.sql` | The lakehouse target's materialization, `iceberg_table`, and its schema names. |
 | `.github/ISSUE_TEMPLATE/report.yml` | The report form the app's links open. |
@@ -683,6 +720,11 @@ uv run capabilities lakehouse check --spark    # DuckDB and Spark count every ta
 uv run capabilities build --lakehouse          # staging and marts as Iceberg tables too, writing the same artifact
 cd pipeline && CAPABILITIES_DBT_TARGET=lakehouse uv run dg launch --assets 'group:raw or group:staging or group:marts'   # the same, in Dagster
 deploy/compose/lakehouse.sh trino              # Trino instead of Spark; then lakehouse.sh sql 'select ...'
+uv run capabilities lakehouse audit            # the agents' audit log into the lakehouse (ended runs not yet copied)
+uv run capabilities lakehouse builds           # the builds the lakehouse remembers
+uv run capabilities lakehouse diff previous latest   # what changed in the raw tables between two builds
+uv run capabilities lakehouse maintain         # expire, compact, remove orphans (needs lakehouse.sh spark)
+uv run capabilities lakehouse verify --spark   # M5's done-when check; lakehouse.sh rebuild does it from nothing
 deploy/compose/lakehouse.sh down               # stop it, keeping the data (reset deletes it)
 ```
 
@@ -706,6 +748,6 @@ duckdb.sql("select id, layer, value, curated_value, disagrees from 'build/graph/
 | M2 | Done: every cited work looked up in OpenAlex and Crossref, and every cited link checked (`upstream/reference_candidates`); the `reference_checks` mart; the reading queue (`unread_reference`) ([ADR 0047](../adr/0047-check-citations-against-openalex-and-crossref.md)). |
 | M3 | Slice 3a: the agent curation job on ore candidates, its mechanical checks, gate, draft pull requests and append-only audit log, on a Claude subscription ([ADR 0048](../adr/0048-run-agents-through-claude-code-on-a-claude-subscription.md)). Slice 3b: agent runs take a task, and the second quotes sources for routes whose references are all unverified ([ADR 0049](../adr/0049-have-agents-quote-sources-for-unverified-routes.md)). Slice 3c: readers' reports as GitHub issues, queued first; withdrawing agents' facts into `data/withdrawals.csv`; re-checking merged facts by run, prompt or model, only when an admin starts it ([ADR 0050](../adr/0050-report-withdraw-and-recheck-agent-facts.md)). |
 | M4 | Slice 4a: Pleiades' time periods (`upstream/pleiades_periods`), the year each occurrence was worked by and where it came from, and curated working dates in `data/dates/` ([ADR 0051](../adr/0051-write-dates-as-signed-years-and-date-workings-from-periods-and-curated-dates.md)). Slice 4b: Cliopatria's borders (`upstream/cliopatria_polities`), profiles with a place and years, `profile_areas`, `profile_occurrences` and `profile_sources`, and `date_unknown` in the queue ([ADR 0052](../adr/0052-give-profiles-a-cliopatria-place-and-years-and-find-their-sources-on-the-map.md)). Slice 4c: Seshat's codings (`upstream/seshat_codings`) and its crosswalk, generated profiles, `history_codings`, and the comparison with history (`backtest`, `history_gap` in the queue) ([ADR 0053](../adr/0053-compare-the-graph-with-seshats-codings-of-polities-in-the-build-only.md)). |
-| M5 | Slice 5a: the local lakehouse (SeaweedFS, Postgres, Polaris and Spark Connect in Docker Compose), its principals and roles, the raw tables published to Iceberg after each build with their snapshots in the manifest, and DuckDB and Spark reading the same tables ([ADR 0054](../adr/0054-run-a-local-lakehouse-on-seaweedfs-polaris-and-postgres-in-docker-compose.md)). Slice 5b: dbt tried on DuckDB, Spark and Trino against Iceberg, and run on DuckDB with a materialization of our own; staging and marts on Iceberg with `build --lakehouse`, writing the same artifact; Trino as a third engine ([ADR 0055](../adr/0055-run-dbt-on-duckdb-against-iceberg-with-a-materialization-of-our-own.md)). Next: 5c mirrors the audit log, maintains the tables (compaction, snapshot expiry), and rebuilds from nothing. The build still exports this artifact for the app. |
+| M5 | Slice 5a: the local lakehouse (SeaweedFS, Postgres, Polaris and Spark Connect in Docker Compose), its principals and roles, the raw tables published to Iceberg after each build with their snapshots in the manifest, and DuckDB and Spark reading the same tables ([ADR 0054](../adr/0054-run-a-local-lakehouse-on-seaweedfs-polaris-and-postgres-in-docker-compose.md)). Slice 5b: dbt tried on DuckDB, Spark and Trino against Iceberg, and run on DuckDB with a materialization of our own; staging and marts on Iceberg with `build --lakehouse`, writing the same artifact; Trino as a third engine ([ADR 0055](../adr/0055-run-dbt-on-duckdb-against-iceberg-with-a-materialization-of-our-own.md)). Slice 5c: the audit log's copy in Iceberg, builds named in every raw snapshot with `lakehouse builds` and `lakehouse diff`, upkeep through Spark (`lakehouse maintain`), the schema evolution path, and M5's done-when check (`lakehouse verify`, `lakehouse.sh rebuild`) ([ADR 0056](../adr/0056-keep-the-lakehouse-history-the-audit-log-and-its-upkeep.md)). M5 is done. The build still exports this artifact for the app. |
 
 Each change updates this page in the same pull request ([ADR 0039](../adr/0039-keep-architecture-docs-and-diagrams-current.md)).

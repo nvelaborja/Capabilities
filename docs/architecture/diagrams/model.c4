@@ -103,7 +103,7 @@ model {
       }
       publisher = component 'Lakehouse publisher' {
         technology 'Python, PyIceberg, requests (capabilities_pipeline.lakehouse)'
-        description 'Sets the lakehouse up (bucket, catalog, namespaces, principals and roles), copies the raw tables into Iceberg after each build, a snapshot per changed table, and records the snapshot ids in the manifest. Checks that DuckDB and Spark read the same tables (ADR 0054).'
+        description 'Sets the lakehouse up (bucket, catalog, namespaces, principals and roles), copies the raw tables into Iceberg after each build, a snapshot per changed table named by its build, and records the snapshot ids in the manifest. Copies the audit log, compares builds (lakehouse diff), runs upkeep through Spark (lakehouse maintain), and checks that the engines read the same tables (ADR 0054, ADR 0056).'
       }
       dbt = component 'dbt project' {
         technology 'dbt Core with the DuckDB adapter'
@@ -287,6 +287,10 @@ model {
         technology 'Apache Iceberg tables, written by dbt on DuckDB'
         description 'With build --lakehouse: every staging model and mart, JSON as text and geometries as WKB so every engine reads them, recreated each build (ADR 0055).'
       }
+      auditIceberg = table 'audit.* (Iceberg)' {
+        technology 'Apache Iceberg tables, append-only'
+        description 'A copy of the agents\' audit log: each copy appends the runs that ended since the last, one snapshot per table. The DuckDB file stays the record (ADR 0056).'
+      }
       trino = component 'Trino' {
         technology 'Trino 484, Iceberg connector (profile trino)'
         description 'A third engine, started on demand instead of Spark: reads every table through Polaris, as the reader. Tried for dbt and not chosen (ADR 0055).'
@@ -379,6 +383,10 @@ model {
   capabilities.lakehouse.trino -> capabilities.lakehouse.polaris 'loads tables (REST, OAuth2)'
   capabilities.lakehouse.trino -> capabilities.lakehouse.objectStore 'reads files'
   contributor -> capabilities.lakehouse.trino 'queries with lakehouse.sh sql'
+  capabilities.audit -[lineage]-> capabilities.lakehouse.auditIceberg 'ended runs, appended'
+  capabilities.pipeline.publisher -> capabilities.audit 'reads, never writes'
+  capabilities.lakehouse.polaris -> capabilities.lakehouse.auditIceberg 'catalogs'
+  capabilities.pipeline.publisher -> capabilities.lakehouse.spark 'runs Iceberg\'s upkeep procedures (lakehouse maintain)'
 
   // Serving
   capabilities.web -> capabilities.api 'calls /api (JSON over HTTP)'

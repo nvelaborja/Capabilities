@@ -47,6 +47,9 @@ deploy/compose/lakehouse.sh up                 # the local lakehouse (ADR 0054):
 uv run capabilities lakehouse publish          # the last build's raw tables to Iceberg (or the Dagster asset lakehouse/raw)
 uv run capabilities build --lakehouse          # staging and marts as Iceberg tables too, same artifact (ADR 0055; Dagster: CAPABILITIES_DBT_TARGET=lakehouse)
 deploy/compose/lakehouse.sh trino && deploy/compose/lakehouse.sh sql 'select count(*) from marts.graph_nodes'   # Trino, a third engine
+uv run capabilities lakehouse audit            # the agents' audit log into the lakehouse; `builds` and `diff previous latest` for its history
+uv run capabilities lakehouse maintain         # expire snapshots, compact, remove orphans, through Spark (ADR 0056)
+deploy/compose/lakehouse.sh rebuild            # M5's done-when check from nothing (asks first): `lakehouse verify --spark`
 uv run capabilities lakehouse status           # its tables, snapshots and when each was written
 deploy/compose/lakehouse.sh spark && uv run capabilities lakehouse check --spark   # DuckDB and Spark read the same tables
 deploy/compose/lakehouse.sh down               # stop it (reset deletes its data)
