@@ -1,0 +1,40 @@
+# Creates Polaris's tables and the realm's root principal, once, before Polaris starts (its chart doesn't). Run again,
+# it finds the realm and stops. cluster.sh deletes the finished Job before applying it again.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: polaris-bootstrap
+  namespace: lakehouse
+spec:
+  backoffLimit: 4
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: bootstrap
+          image: apache/polaris-admin-tool:1.9.0
+          env:
+            - {name: POLARIS_PERSISTENCE_TYPE, value: relational-jdbc}
+            - {name: POLARIS_PERSISTENCE_RELATIONAL_JDBC_DATABASE_TYPE, value: postgresql}
+            - name: QUARKUS_DATASOURCE_JDBC_URL
+              valueFrom: {secretKeyRef: {name: polaris-db, key: jdbcUrl}}
+            - name: QUARKUS_DATASOURCE_USERNAME
+              valueFrom: {secretKeyRef: {name: polaris-db, key: username}}
+            - name: QUARKUS_DATASOURCE_PASSWORD
+              valueFrom: {secretKeyRef: {name: polaris-db, key: password}}
+            - name: POLARIS_ROOT_SECRET
+              valueFrom: {secretKeyRef: {name: polaris-root, key: secret}}
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              # java directly, not the image's run-java.sh, which logs the command line and so the secret.
+              out=$(java -jar /deployments/polaris-admin-tool.jar bootstrap \
+                --realm=capabilities --credential=capabilities,root,$POLARIS_ROOT_SECRET 2>&1)
+              rc=$?
+              echo "$out" | grep -v "$POLARIS_ROOT_SECRET"
+              if [ $rc -eq 0 ]; then exit 0; fi
+              if echo "$out" | grep -qi "already"; then echo "The realm is already bootstrapped."; exit 0; fi
+              exit $rc
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 512Mi}

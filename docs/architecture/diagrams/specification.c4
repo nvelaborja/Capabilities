@@ -44,6 +44,23 @@ specification {
     }
   }
 
+  // Where things run (the deployment view): the stacks the lakehouse runs on (ADR 0054, ADR 0057).
+  deploymentNode environment {
+    style {
+      color slate
+    }
+  }
+  deploymentNode cluster {
+    style {
+      color slate
+    }
+  }
+  deploymentNode namespace {
+    style {
+      color slate
+    }
+  }
+
   // Where data goes next, drawn the way it flows (for the detailed pipeline view). Other relationships say which part
   // acts on which, and often point against the flow ("the Loader reads the curated layer").
   relationship lineage {

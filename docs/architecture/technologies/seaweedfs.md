@@ -27,6 +27,7 @@ SeaweedFS is the lakehouse's storage ([ADR 0033](../../adr/0033-build-a-python-d
   - `reader` only reads and lists: DuckDB uses it. A write with it is refused (access denied).
 - **Path-style addressing** everywhere, and the region `us-east-1`, which SeaweedFS ignores but S3 clients need.
 - **Bound to 127.0.0.1:8333**: the keys are for this machine.
+- **On Kubernetes** ([ADR 0057](../../adr/0057-run-the-platform-locally-on-kind-with-helm.md)), its official [Helm](helm.md) chart (4.56.0) runs the master, a volume server and the filer as separate StatefulSets, each with its own volume, and the filer serves S3. The identities are the same, from the Secret `seaweedfs-s3-config`, and a Service named `seaweedfs` keeps the address `seaweedfs:8333` that Polaris and Spark use.
 
 ## Where it lives
 

@@ -1,0 +1,6 @@
+# The CloudNativePG operator's official chart (0.29.2, operator 1.30.2), in its own namespace, cnpg-system. It watches
+# every namespace for `Cluster` resources and runs Postgres for them (manifests/postgres.yaml).
+
+resources:
+  requests: {cpu: 50m, memory: 128Mi}
+  limits: {memory: 512Mi}

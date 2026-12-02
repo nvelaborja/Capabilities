@@ -116,7 +116,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     cmd = commands.add_parser(
         "lakehouse", help="The local lakehouse on Iceberg and Polaris (ADR 0054); start it with "
-        "deploy/compose/lakehouse.sh up.")
+        "deploy/compose/lakehouse.sh up, or on Kubernetes with deploy/k8s/cluster.sh up.")
     actions = cmd.add_subparsers(dest="action", required=True)
     actions.add_parser("setup", help="Create the bucket, catalog, namespaces, principals and roles, where missing.")
     actions.add_parser("status", help="The lakehouse's tables: rows, snapshots, and when each was last written.")
@@ -264,7 +264,8 @@ def build_on_lakehouse(root: Path, build_dir: Path) -> dict:
     except lakehouse.LakehouseError as exc:
         raise UsageError(str(exc)) from exc
     except OSError as exc:
-        raise UsageError(f"The lakehouse isn't reachable ({exc}). Is it running? deploy/compose/lakehouse.sh up") from exc
+        raise UsageError(f"The lakehouse isn't reachable ({exc}). Is it running? "
+                         "deploy/compose/lakehouse.sh up, or deploy/k8s/cluster.sh up") from exc
     except lakehouse.engine_errors() as exc:
         raise UsageError(engine_failure("build --lakehouse", exc)) from exc
 
@@ -306,7 +307,8 @@ def cmd_lakehouse(args, root: Path) -> int:
     except (lakehouse.LakehouseError, HistoryError) as exc:
         raise UsageError(str(exc)) from exc
     except OSError as exc:  # requests' and PyArrow's connection errors
-        raise UsageError(f"The lakehouse isn't reachable ({exc}). Is it running? deploy/compose/lakehouse.sh up") from exc
+        raise UsageError(f"The lakehouse isn't reachable ({exc}). Is it running? "
+                         "deploy/compose/lakehouse.sh up, or deploy/k8s/cluster.sh up") from exc
     except lakehouse.engine_errors() as exc:
         raise UsageError(engine_failure(f"lakehouse {args.action}", exc)) from exc
     return 0

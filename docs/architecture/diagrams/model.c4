@@ -264,8 +264,13 @@ model {
     }
 
     lakehouse = container 'Lakehouse' {
-      technology 'Docker Compose (deploy/compose), started with lakehouse.sh'
-      description 'Optional and local: the raw tables as Apache Iceberg tables, in an Apache Polaris catalog on SeaweedFS, readable by any engine. The build and the app never need it (ADR 0054).'
+      technology 'Docker Compose (deploy/compose, lakehouse.sh) or Kubernetes in kind (deploy/k8s, cluster.sh)'
+      description 'Optional and local: the raw tables as Apache Iceberg tables, in an Apache Polaris catalog on SeaweedFS, readable by any engine. Runs in Docker Compose or on a kind cluster, one at a time, on the same ports. The build and the app never need it (ADR 0054, ADR 0057).'
+
+      postgresOperator = component 'CloudNativePG operator' {
+        technology 'CloudNativePG 1.30 (Helm chart 0.29.2), on Kubernetes only'
+        description 'Runs the catalog database on the cluster from one Cluster resource: its pod, volume, services and the polaris database and owner (ADR 0057).'
+      }
 
       polaris = component 'Apache Polaris' {
         technology 'Iceberg REST catalog, apache/polaris 1.9.0'
@@ -276,7 +281,7 @@ model {
         description 'Polaris\'s entities: realms, catalogs, namespaces, tables\' current metadata, principals, roles and grants.'
       }
       objectStore = store 'Object storage' {
-        technology 'SeaweedFS 4.55 (S3 API, bucket lakehouse)'
+        technology 'SeaweedFS 4.55 in Compose, 4.56 on Kubernetes (S3 API, bucket lakehouse)'
         description 'The tables\' Parquet data files and Iceberg metadata. Three S3 keys: Polaris and the pipeline write, the reader only reads.'
       }
       rawIceberg = table 'raw.* (Iceberg)' {
@@ -360,7 +365,8 @@ model {
   github -> capabilities 'runs CI on every pull request'
 
   // The lakehouse (ADR 0054)
-  contributor -> capabilities.lakehouse 'starts it with deploy/compose/lakehouse.sh'
+  contributor -> capabilities.lakehouse 'starts it with deploy/compose/lakehouse.sh, or deploy/k8s/cluster.sh on Kubernetes'
+  capabilities.lakehouse.postgresOperator -> capabilities.lakehouse.catalogDb 'creates and runs it (on Kubernetes)'
   capabilities.core.cli -> capabilities.pipeline.publisher 'lakehouse setup, publish, status and check'
   capabilities.pipeline.dagster -> capabilities.pipeline.publisher 'lakehouse/raw, after the manifest'
   capabilities.pipeline.publisher -> capabilities.warehouse 'reads the raw tables'
@@ -630,4 +636,45 @@ model {
   stageTransform -> stageTest 'models'
   stageTest -> stagePublish 'all tests pass'
   stagePublish -> stageServe 'built graph'
+}
+
+// Where the lakehouse runs (ADR 0054, ADR 0057): the same parts, in Docker Compose or on a local Kubernetes cluster.
+// One at a time: both publish the same ports on 127.0.0.1.
+deployment {
+  environment compose 'Docker Compose' {
+    description 'deploy/compose/compose.yaml, started with lakehouse.sh up: one container per service, on Docker Desktop.'
+    polaris = instanceOf capabilities.lakehouse.polaris
+    catalogDb = instanceOf capabilities.lakehouse.catalogDb {
+      technology 'postgres:17.10-alpine'
+    }
+    objectStore = instanceOf capabilities.lakehouse.objectStore {
+      technology 'weed mini: master, volume, filer and S3 in one process'
+    }
+    spark = instanceOf capabilities.lakehouse.spark
+    trino = instanceOf capabilities.lakehouse.trino
+  }
+
+  environment kubernetes 'Kubernetes (kind)' {
+    description 'deploy/k8s, started with cluster.sh up: a kind cluster of one control plane and two workers on Docker Desktop, services from official Helm charts, ports mapped to 127.0.0.1.'
+    cluster capabilitiesCluster 'kind cluster capabilities' {
+      technology 'kind 0.33, Kubernetes 1.37'
+      namespace cnpgSystem 'cnpg-system' {
+        operator = instanceOf capabilities.lakehouse.postgresOperator
+      }
+      namespace lakehouse 'lakehouse' {
+        polaris = instanceOf capabilities.lakehouse.polaris {
+          technology 'Helm chart polaris 1.9.1; realm bootstrapped by a Job'
+        }
+        catalogDb = instanceOf capabilities.lakehouse.catalogDb {
+          technology 'CloudNativePG Cluster postgres, Postgres 17.10'
+        }
+        objectStore = instanceOf capabilities.lakehouse.objectStore {
+          technology 'Helm chart seaweedfs 4.56.0: master, volume and filer StatefulSets, S3 on the filer'
+        }
+        spark = instanceOf capabilities.lakehouse.spark {
+          technology 'Deployment, scaled up by cluster.sh spark'
+        }
+      }
+    }
+  }
 }

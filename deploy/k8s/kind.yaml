@@ -1,0 +1,27 @@
+# The local cluster (ADR 0057): kind, Kubernetes in Docker. One control plane and two workers, so pods really are
+# spread across nodes. Created by deploy/k8s/cluster.sh up.
+#
+# Host ports are bound to 127.0.0.1 only, and the lakehouse's are the same as the Compose stack's (ADR 0054), so the
+# command line (capabilities lakehouse ...) works against either. Port mappings can only be set when the cluster is
+# created: the ones later slices use are here already.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: capabilities
+nodes:
+  - role: control-plane
+    # Pinned by digest, as kind's release notes ask: Kubernetes 1.37.0, kind 0.33.0's default.
+    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+    extraPortMappings:
+      # A NodePort answers on every node, so the control plane's mappings reach pods on the workers too.
+      - {containerPort: 30181, hostPort: 8181, listenAddress: 127.0.0.1}   # Polaris
+      - {containerPort: 30333, hostPort: 8333, listenAddress: 127.0.0.1}   # SeaweedFS's S3
+      - {containerPort: 30002, hostPort: 15002, listenAddress: 127.0.0.1}  # Spark Connect
+      - {containerPort: 30040, hostPort: 4040, listenAddress: 127.0.0.1}   # Spark's UI
+      - {containerPort: 30080, hostPort: 8080, listenAddress: 127.0.0.1}   # Trino (6c)
+      # Not 3000 and 8000: those are where `dg dev` and `capabilities serve` run on this machine.
+      - {containerPort: 30300, hostPort: 3300, listenAddress: 127.0.0.1}   # Dagster (6b)
+      - {containerPort: 30880, hostPort: 8800, listenAddress: 127.0.0.1}   # the app (6b)
+  - role: worker
+    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+  - role: worker
+    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5

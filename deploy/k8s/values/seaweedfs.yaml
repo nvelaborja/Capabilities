@@ -1,0 +1,37 @@
+# SeaweedFS's official chart (4.56.0): S3 storage for the lakehouse (ADR 0054, 0057). In Compose, `weed mini` runs
+# everything in one process; here the master, a volume server and the filer are separate pods, and the filer serves S3.
+
+master:
+  replicas: 1
+  data: {type: persistentVolumeClaim, size: 1Gi, storageClass: standard}
+  logs: {type: emptyDir}
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {memory: 256Mi}
+
+volume:
+  replicas: 1
+  dataDirs:
+    - name: data1
+      type: persistentVolumeClaim
+      size: 20Gi
+      storageClass: standard
+      # 0: as many volumes as the disk holds.
+      maxVolumes: 0
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {memory: 1Gi}
+
+filer:
+  replicas: 1
+  # The filer's metadata (which file is where), in its own leveldb.
+  data: {type: persistentVolumeClaim, size: 1Gi, storageClass: standard}
+  logs: {type: emptyDir}
+  s3:
+    enabled: true
+    enableAuth: true
+    # The three identities (polaris, pipeline, reader), from deploy/compose/.env: cluster.sh writes this Secret.
+    existingConfigSecret: seaweedfs-s3-config
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {memory: 1Gi}

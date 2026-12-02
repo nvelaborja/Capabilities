@@ -1,0 +1,43 @@
+# Apache Polaris's official chart (1.9.1): the Iceberg REST catalog (ADR 0054, 0057). The same Polaris as Compose's.
+
+image:
+  # The chart's default, and the version Compose runs.
+  tag: "1.9.0"
+
+realmContext:
+  realms: [capabilities]
+
+features:
+  SUPPORTED_CATALOG_STORAGE_TYPES: [S3]
+
+persistence:
+  type: relational-jdbc
+  relationalJdbc:
+    # username, password and jdbcUrl, for CloudNativePG's `postgres` cluster: cluster.sh writes this Secret.
+    secret: {name: polaris-db}
+
+# SeaweedFS has no STS, so Polaris reads and writes metadata with its own S3 key, and each client brings its own. As
+# AWS_* variables, as in Compose: the chart's `storage.secret` sets polaris.storage.aws.*, which Polaris's writes to
+# SeaweedFS didn't use (the AWS SDK's default chain found no credentials).
+extraEnv:
+  - {name: AWS_REGION, value: us-east-1}
+  - name: AWS_ACCESS_KEY_ID
+    valueFrom: {secretKeyRef: {name: polaris-s3, key: accessKeyId}}
+  - name: AWS_SECRET_ACCESS_KEY
+    valueFrom: {secretKeyRef: {name: polaris-s3, key: secretAccessKey}}
+
+service:
+  type: NodePort
+  ports:
+    - {name: polaris-http, port: 8181, nodePort: 30181}
+
+# The chart adds a LoadBalancer by default, which kind can't give an address to.
+extraServices: []
+
+# No Prometheus operator yet (6c).
+serviceMonitor:
+  enabled: false
+
+resources:
+  requests: {cpu: 200m, memory: 512Mi}
+  limits: {memory: 1Gi}

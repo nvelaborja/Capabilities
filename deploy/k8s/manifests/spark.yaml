@@ -1,0 +1,79 @@
+# Spark Connect (ADR 0054, 0056): the same image, packages and settings as Compose's, as a Deployment. It starts with no
+# replicas: only maintenance and the engine checks need it, and `cluster.sh spark` scales it up.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: spark-work
+  namespace: lakehouse
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: standard
+  # Iceberg's jars, downloaded from Maven Central once.
+  resources: {requests: {storage: 2Gi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: spark
+  namespace: lakehouse
+spec:
+  replicas: 0
+  # One pod at a time: the volume can be mounted by one node only.
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: spark}
+  template:
+    metadata:
+      labels: {app: spark}
+    spec:
+      securityContext:
+        # The image's spark user, so it can write to the volume.
+        fsGroup: 185
+      containers:
+        - name: spark
+          image: apache/spark:4.1.4
+          command:
+            - /opt/spark/sbin/start-connect-server.sh
+            - --packages
+            - org.apache.iceberg:iceberg-spark-runtime-4.1_2.13:1.12.0,org.apache.iceberg:iceberg-aws-bundle:1.12.0
+          env:
+            - {name: SPARK_NO_DAEMONIZE, value: "true"}
+            - {name: AWS_ACCESS_KEY_ID, value: pipeline}
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom: {secretKeyRef: {name: spark-s3, key: secretAccessKey}}
+            - {name: AWS_REGION, value: us-east-1}
+          ports:
+            - {name: connect, containerPort: 15002}
+            - {name: ui, containerPort: 4040}
+          # Opens and closes the port without sending anything, which Spark would log as a bad gRPC preface.
+          readinessProbe:
+            tcpSocket: {port: 15002}
+            periodSeconds: 10
+          startupProbe:
+            tcpSocket: {port: 15002}
+            periodSeconds: 10
+            failureThreshold: 60
+          volumeMounts:
+            - {name: work, mountPath: /opt/spark/work-dir}
+            # The catalog's settings hold the pipeline's credential: a Secret, not the command line, which Spark logs.
+            - {name: defaults, mountPath: /opt/spark/conf/spark-defaults.conf, subPath: spark-defaults.conf}
+          resources:
+            requests: {cpu: 500m, memory: 1Gi}
+            limits: {memory: 3Gi}
+      volumes:
+        - name: work
+          persistentVolumeClaim: {claimName: spark-work}
+        - name: defaults
+          secret: {secretName: spark-defaults}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: spark
+  namespace: lakehouse
+spec:
+  type: NodePort
+  selector: {app: spark}
+  ports:
+    - {name: connect, port: 15002, targetPort: 15002, nodePort: 30002}
+    - {name: ui, port: 4040, targetPort: 4040, nodePort: 30040}

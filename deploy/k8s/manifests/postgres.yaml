@@ -1,0 +1,28 @@
+# Polaris's Postgres, run by the CloudNativePG operator (ADR 0057). The operator creates the pod, its volume, the
+# services (postgres-rw for writes) and the database below; the owner's password comes from the Secret postgres-polaris,
+# which cluster.sh writes from deploy/compose/.env.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: postgres
+  namespace: lakehouse
+spec:
+  # One instance: a second would be a standby the operator fails over to (a 6c stretch goal).
+  instances: 1
+  # The same Postgres as Compose's.
+  imageName: ghcr.io/cloudnative-pg/postgresql:17.10-standard-trixie
+  storage:
+    storageClass: standard
+    size: 2Gi
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 512Mi}
+  bootstrap:
+    initdb:
+      database: polaris
+      owner: polaris
+      secret:
+        name: postgres-polaris
+      # Polaris's tables live in polaris_schema, which it doesn't create (as in Compose's init script).
+      postInitApplicationSQL:
+        - CREATE SCHEMA IF NOT EXISTS polaris_schema AUTHORIZATION polaris

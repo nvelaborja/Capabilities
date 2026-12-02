@@ -33,6 +33,9 @@ One page per technology the project uses. Each page teaches the technology, enou
 | Apache Spark and Spark Connect | The lakehouse's second engine, reading and writing the same tables | [apache-spark.md](apache-spark.md) |
 | Trino | A third engine on the lakehouse's tables, tried for dbt | [trino.md](trino.md) |
 | Docker and Docker Compose | Running the lakehouse's services locally | [docker-compose.md](docker-compose.md) |
+| Kubernetes and kind | Running the platform on a local cluster of three nodes | [kubernetes-and-kind.md](kubernetes-and-kind.md) |
+| Helm | Installing the cluster's services from their official charts, with our values | [helm.md](helm.md) |
+| CloudNativePG | The operator that runs Postgres on the cluster | [cloudnative-pg.md](cloudnative-pg.md) |
 | LikeC4 | Architecture diagrams as code | [likec4.md](likec4.md) |
 | GitHub Actions | Continuous integration | [github-actions.md](github-actions.md) |
 
@@ -42,6 +45,5 @@ These get a page in the pull request that introduces them ([ADR 0039](../../adr/
 
 | Technology | Milestone | Role |
 |---|---|---|
-| Kubernetes and Helm | M6 | Running the platform on a local cluster |
 | Apache Kafka (Strimzi) | M7 | Usage events from the web app |
 | Databricks | M9 (optional) | Running the same dbt project in a managed platform |
