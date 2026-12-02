@@ -112,6 +112,10 @@ Direct dependencies. Each brings its own dependencies, all under permissive lice
 | [Apache Spark](https://spark.apache.org/) (`apache/spark` 4.1.4) and [Apache Iceberg](https://iceberg.apache.org/)'s Spark runtime and AWS bundle (1.12.0) | The lakehouse's second engine, through Spark Connect (ADR 0054) | Apache-2.0 |
 | [Trino](https://trino.io/) (`trinodb/trino` 484) | The lakehouse's third engine (ADR 0055) | Apache-2.0 |
 | [Docker Compose](https://github.com/docker/compose) and [gum](https://github.com/charmbracelet/gum) | Running the lakehouse locally, and its script (ADR 0054) | Apache-2.0, MIT |
+| [kind](https://kind.sigs.k8s.io/) (0.33.0, `kindest/node` 1.37.0) and [Kubernetes](https://kubernetes.io/) | The local Kubernetes cluster (ADR 0057) | Apache-2.0 |
+| [Helm](https://helm.sh/) and the official charts of [Apache Polaris](https://polaris.apache.org/) (1.9.1) and [SeaweedFS](https://github.com/seaweedfs/seaweedfs) (4.56.0, `chrislusf/seaweedfs` 4.56) | Installing the lakehouse on the cluster (ADR 0057) | Apache-2.0 |
+| [CloudNativePG](https://cloudnative-pg.io/) (chart 0.29.2, operator 1.30.2, `ghcr.io/cloudnative-pg/postgresql` 17.10) | Running Postgres on the cluster (ADR 0057) | Apache-2.0 (operator), PostgreSQL License (Postgres) |
+| [Distribution](https://github.com/distribution/distribution) (`registry` 3.0.0) | The cluster's local image registry (ADR 0057) | Apache-2.0 |
 | [pytest](https://pytest.org/), [uv](https://docs.astral.sh/uv/) | Testing and packaging | MIT, MIT or Apache-2.0 |
 
 ## Map tiles

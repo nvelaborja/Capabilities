@@ -37,7 +37,8 @@ Compose runs the local lakehouse ([ADR 0054](../../adr/0054-run-a-local-lakehous
 
 - **Secrets come from `deploy/compose/.env`**, which `lakehouse.sh up` writes the first time with random keys (`openssl rand`), and which git ignores. SeaweedFS's identity file and Spark's `spark-defaults.conf` are inline configs, filled in from it.
 - **Small enough for an 8 GB laptop.** Measured on 2026-11-28 with the raw tables written: Polaris about 320 MB, SeaweedFS about 330 MB, Postgres about 30 MB; Spark about 420 MB when started and 740 MB after the engine check. Spark and Trino are profiles, started one at a time.
-- **`lakehouse.sh`** wraps it with [gum](https://github.com/charmbracelet/gum): `up`, `spark`, `status`, `down` and `reset`.
+- **`lakehouse.sh`** wraps it with [gum](https://github.com/charmbracelet/gum): `up`, `spark`, `trino`, `sql`, `status`, `down`, `reset` and `rebuild`. What it shares with the Kubernetes stack's script (messages, writing the keys) is in `deploy/lib.sh`.
+- **Or on Kubernetes.** The same lakehouse runs on a local kind cluster ([Kubernetes and kind](kubernetes-and-kind.md), [ADR 0057](../../adr/0057-run-the-platform-locally-on-kind-with-helm.md)), on the same ports and with the same keys. Only one can run at a time, and each script refuses to start while the other is running.
 
 ## Where it lives
 

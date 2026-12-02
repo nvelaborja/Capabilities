@@ -25,6 +25,13 @@ views {
     autoLayout LeftRight
   }
 
+  deployment view lakehouse_deployment {
+    title 'Where the lakehouse runs'
+    description 'The same parts in two stacks, one at a time on the same ports (ADR 0054, ADR 0057): Docker Compose, or a local Kubernetes cluster in kind, with Postgres run by the CloudNativePG operator.'
+    include compose, compose.**
+    include kubernetes, kubernetes.**
+  }
+
   view pipeline_overview {
     title 'The data pipeline at a glance'
     description 'The build as a series of stages, like a deployment pipeline. `capabilities build` runs stages 2 to 4; Dagster runs 1b to 4. Open a stage for the detailed pipeline.'
