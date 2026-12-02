@@ -1,8 +1,9 @@
 """The lakehouse (ADR 0054): the build's raw tables as Apache Iceberg tables, in an Apache Polaris catalog on SeaweedFS.
 
 The DuckDB file stays the build's default (ADR 0033): the lakehouse is used only when its stack is running
-(deploy/compose/lakehouse.sh up). Each build appends a snapshot to every raw table that changed, and records the
-snapshot ids beside the graph, so you can tell which data a build used and read that data again later (time travel).
+(deploy/compose/lakehouse.sh up, or deploy/k8s/cluster.sh up on Kubernetes, ADR 0057). Each build appends a snapshot to
+every raw table that changed, and records the snapshot ids beside the graph, so you can tell which data a build used and
+read that data again later (time travel).
 
 Tests use PyIceberg's SQL catalog on SQLite and local files: the same table format, without a server.
 """
@@ -63,7 +64,8 @@ def read_env(root: Path) -> dict[str, str]:
     """The stack's keys, which lakehouse.sh writes to deploy/compose/.env (never committed)."""
     path = compose_dir(root) / ".env"
     if not path.exists():
-        raise LakehouseError(f"No {path}: start the lakehouse with deploy/compose/lakehouse.sh up.")
+        raise LakehouseError(f"No {path}: start the lakehouse with deploy/compose/lakehouse.sh up "
+                             "(or deploy/k8s/cluster.sh up).")
     pairs = (line.split("=", 1) for line in path.read_text(encoding="utf-8").splitlines()
              if "=" in line and not line.lstrip().startswith("#"))
     return {key.strip(): value.strip() for key, value in pairs}
@@ -85,7 +87,8 @@ class Principal:
         try:
             return cls(name, env[f"POLARIS_{upper}_SECRET"], name, env[f"S3_{upper}_SECRET"])
         except KeyError as exc:
-            raise LakehouseError(f"deploy/compose/.env has no {exc.args[0]}: run deploy/compose/lakehouse.sh up.") from None
+            raise LakehouseError(f"deploy/compose/.env has no {exc.args[0]}: run deploy/compose/lakehouse.sh up "
+                                 "(or deploy/k8s/cluster.sh up).") from None
 
 
 def connect(principal: Principal, polaris_url: str = POLARIS_URL, s3_url: str = S3_URL) -> Catalog:

@@ -16,41 +16,22 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT="$(cd "$HERE/../.." && pwd)"
-ENV_FILE="$HERE/.env"
-SECRETS=(POSTGRES_PASSWORD POLARIS_ROOT_SECRET POLARIS_PIPELINE_SECRET POLARIS_READER_SECRET
-         S3_POLARIS_SECRET S3_PIPELINE_SECRET S3_READER_SECRET)
+# shellcheck source=../lib.sh
+source "$HERE/../lib.sh"
 
 # An array, not a function: gum spin runs a program, and a shell function isn't one.
 COMPOSE=(docker compose --project-directory "$HERE" -f "$HERE/compose.yaml")
 
-title() { gum style --foreground 212 --bold "$1"; }
-ok() { gum style --foreground 42 "✓ $1"; }
-fail() { gum style --foreground 196 "✗ $1" >&2; exit 1; }
-
 require_tools() {
-  for tool in docker gum uv openssl; do
-    command -v "$tool" >/dev/null || fail "$tool isn't installed."
-  done
-  docker info >/dev/null 2>&1 || fail "Docker isn't running: start Docker Desktop (or colima start)."
-}
-
-# Each key is written once and kept: Postgres and SeaweedFS keep the first ones in their volumes.
-write_env() {
-  umask 077
-  touch "$ENV_FILE"
-  local added=0
-  for name in "${SECRETS[@]}"; do
-    if ! grep -q "^$name=" "$ENV_FILE"; then
-      echo "$name=$(openssl rand -hex 16)" >>"$ENV_FILE"
-      added=$((added + 1))
-    fi
-  done
-  [ "$added" -eq 0 ] || ok "Wrote $added new keys to deploy/compose/.env (never committed)."
+  require docker gum uv openssl
+  require_docker
 }
 
 up() {
   title "Starting the lakehouse"
+  if cluster_running; then
+    fail "The Kubernetes cluster is running on the same ports: deploy/k8s/cluster.sh down first."
+  fi
   write_env
   gum spin --spinner dot --show-error --title "SeaweedFS, Postgres and Polaris…" -- "${COMPOSE[@]}" up -d --wait
   ok "Services are healthy."

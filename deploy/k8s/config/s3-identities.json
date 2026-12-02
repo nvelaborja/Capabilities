@@ -1,0 +1,10 @@
+{
+  "identities": [
+    {"name": "polaris", "credentials": [{"accessKey": "polaris", "secretKey": "${S3_POLARIS_SECRET}"}],
+     "actions": ["Read", "Write", "List", "Tagging"]},
+    {"name": "pipeline", "credentials": [{"accessKey": "pipeline", "secretKey": "${S3_PIPELINE_SECRET}"}],
+     "actions": ["Admin", "Read", "Write", "List", "Tagging"]},
+    {"name": "reader", "credentials": [{"accessKey": "reader", "secretKey": "${S3_READER_SECRET}"}],
+     "actions": ["Read", "List"]}
+  ]
+}
